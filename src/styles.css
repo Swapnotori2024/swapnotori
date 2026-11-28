@@ -44,6 +44,7 @@ button,input,select{font-family:Bornomala,'Noto Sans Bengali',sans-serif}
 @media(max-width:520px){.settings-card{padding:16px 13px;border-radius:15px}.settings-form,.settings-password-form{grid-template-columns:1fr;gap:12px}.settings-actions{align-items:flex-start;flex-direction:column}.settings-actions button{width:100%}.settings-account{align-items:flex-start;flex-direction:column;gap:4px}.settings-stat-grid{gap:7px}.settings-stat-grid article{padding:10px;align-items:flex-start;flex-direction:column}.settings-stat-grid article span{font-size:11px}.settings-info-strip{align-items:flex-start;font-size:11px}}
 
 .row-delete{color:#a43333;border-color:#efd5d5;background:#fffafa}.row-delete:hover{color:#842626;background:#fff0f0;border-color:#e6b7b7}
+.message-count{margin-left:auto;min-width:22px;padding:2px 7px;border-radius:999px;background:#b6423c;color:white;font-size:11px;font-weight:700;text-align:center}
 
 
 .row-login{color:#145f54;border-color:#b9d8cd;background:#f1faf6}.row-login:hover{background:#e4f4ed;border-color:#90c4b2}

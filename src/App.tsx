@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, BriefcaseBusiness, ChartNoAxesCombined, ChevronDown, CircleHelp, Download, FileChartColumn, HandCoins, HeartHandshake, LayoutDashboard, LogOut, Menu, Plus, Settings, ShieldCheck, Users, WalletCards, X } from 'lucide-react'
+import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, BriefcaseBusiness, ChartNoAxesCombined, ChevronDown, CircleHelp, Download, FileChartColumn, HandCoins, HeartHandshake, LayoutDashboard, LogOut, Menu, Plus, Settings, ShieldCheck, Trash2, Users, WalletCards, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { FirebaseSession } from './lib/firebase'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { firebaseDb, firebaseConfigured } from './lib/firebase'
 
-type TableKey = 'members' | 'monthly_savings' | 'annual_fees' | 'financial_transactions' | 'investments' | 'qard_hasan_loans'
+type TableKey = 'members' | 'monthly_savings' | 'annual_fees' | 'share_registry' | 'financial_transactions' | 'investments' | 'qard_hasan_loans'
 type Metric = { label: string; amount?: number; count?: number; icon: LucideIcon; tone: string; currency?: boolean }
 const navigation: { label: string; icon: LucideIcon; section?: string; page: TableKey | 'dashboard' | 'reports' | 'funds' | 'constitution' | 'settings' | 'messages' }[] = [
   { label: 'ড্যাশবোর্ড', icon: LayoutDashboard, page: 'dashboard' },
@@ -14,6 +14,7 @@ const navigation: { label: string; icon: LucideIcon; section?: string; page: Tab
   { label: 'সদস্য বার্তা', icon: Bell, page: 'messages' },
   { label: 'মাসিক সঞ্চয়', icon: WalletCards, page: 'monthly_savings' },
   { label: 'বার্ষিক ফি', icon: FileChartColumn, page: 'annual_fees' },
+  { label: 'শেয়ার রেজিস্ট্রি', icon: ChartNoAxesCombined, page: 'share_registry' },
   { label: 'আয়–ব্যয়', icon: Activity, page: 'financial_transactions', section: 'হিসাব' },
   { label: 'বিনিয়োগ', icon: BriefcaseBusiness, page: 'investments' },
   { label: 'করযে হাসানা', icon: HandCoins, page: 'qard_hasan_loans' },
@@ -71,6 +72,7 @@ export default function App() {
   const [metrics, setMetrics] = useState<Metric[]>([])
   const [chart, setChart] = useState<ChartPoint[]>([])
   const [recent, setRecent] = useState<RecentTransaction[]>([])
+  const [unreadMessages, setUnreadMessages] = useState(0)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -153,6 +155,19 @@ export default function App() {
   useEffect(() => {
     if (role === 'member' && page !== 'dashboard' && page !== 'constitution') { setPage('dashboard'); setMenuOpen(false) }
   }, [role, page])
+
+  useEffect(() => {
+    if (!session || role !== 'member' || !firebaseDb) { setUnreadMessages(0); return }
+    if (page === 'messages') { setUnreadMessages(0); return }
+    let alive = true
+    const refresh = async () => {
+      const result = await firebaseDb!.from('messages').select('id', { count: 'exact', head: true }).eq('read', false)
+      if (alive) setUnreadMessages(result.error ? 0 : result.count ?? 0)
+    }
+    void refresh()
+    const timer = window.setInterval(() => void refresh(), 15000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [session, role, page])
 
   useEffect(() => {
     if (!session || role !== 'super_admin' || !firebaseDb) { setMetrics([]); return }
@@ -242,7 +257,7 @@ export default function App() {
     <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
       <div className="brand"><img src={logoUrl} alt="স্বপ্নতরী লোগো" /><div><strong>স্বপ্নতরী</strong><span>লক্ষ্য সুদূরপ্রসারী</span></div><button className="close-menu" onClick={() => setMenuOpen(false)} aria-label="মেনু বন্ধ"><X size={19} /></button></div>
       <div className="workspace-label">প্রধান মেনু</div>
-      <nav>{navigation.filter((item) => role === 'super_admin' || ['dashboard', 'constitution', 'messages'].includes(item.page)).map((item) => <div key={item.page}>{item.section && <div className="workspace-label nav-section">{item.section}</div>}<button className={`nav-item nav-${item.page} ${page === item.page ? 'active' : ''}`} onClick={() => { setPage(item.page); setMenuOpen(false) }}><item.icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{page === item.page && <span className="active-dot" />}</button></div>)}</nav>
+      <nav>{navigation.filter((item) => role === 'super_admin' || ['dashboard', 'constitution', 'messages'].includes(item.page)).map((item) => <div key={item.page}>{item.section && <div className="workspace-label nav-section">{item.section}</div>}<button className={`nav-item nav-${item.page} ${page === item.page ? 'active' : ''}`} onClick={() => { setPage(item.page); setMenuOpen(false) }}><item.icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{item.page === 'messages' && unreadMessages > 0 && <span className="message-count">{new Intl.NumberFormat('bn-BD').format(unreadMessages)}</span>}{page === item.page && <span className="active-dot" />}</button></div>)}</nav>
       <div className="sidebar-bottom"><div className="trust-card"><div className="trust-icon"><ShieldCheck size={17} /></div><div><b>নিরাপদ ও সুরক্ষিত</b><span>আপনার তথ্য সুরক্ষিত আছে</span></div></div><button className="nav-item" onClick={() => void firebaseDb?.auth.signOut()}><LogOut size={18} /><span>লগআউট</span></button><small>স্বপ্নতরী · ২০২৬</small></div>
     </aside>
     {menuOpen && <button className="scrim" aria-label="মেনু বন্ধ" onClick={() => setMenuOpen(false)} />}
@@ -326,26 +341,50 @@ function MessagesModule({ role, userId }: { role: string; userId: string }) {
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const load = async () => {
     if (!firebaseDb) return
     const [people, inbox] = await Promise.all([
       role === 'super_admin' ? fetchAllRows((from, to) => firebaseDb!.from('members').select('id,member_id,full_name').order('member_number').range(from, to)) : Promise.resolve({ data: [], error: null }),
       fetchAllRows((from, to) => firebaseDb!.from('messages').select('*').order('created_at', { ascending: false }).range(from, to)),
     ])
-    if (people.error || inbox.error) { setError('বার্তা আনা যায়নি। Firebase-এর Firestore access rules যাচাই করুন.'); return }
+    if (people.error || inbox.error) { setError(`বার্তা আনা যায়নি। ${inbox.error?.message ?? people.error?.message ?? 'Firestore access যাচাই করুন।'}`); return }
     setMembers((people.data ?? []) as { id: string; member_id: string; full_name: string }[])
-    setMessages((inbox.data ?? []) as Record<string, unknown>[])
+    const rows = (inbox.data ?? []) as Record<string, unknown>[]
+    setMessages(rows)
+    if (role !== 'super_admin') {
+      const unread = rows.filter((item) => item.read === false)
+      for (const item of unread) {
+        const result = await firebaseDb!.from('messages').update({ read: true }).eq('id', item.id)
+        if (result.error) { setError(`বার্তা পড়া হিসেবে চিহ্নিত হয়নি। ${result.error.message}`); break }
+        item.read = true
+      }
+    }
   }
-  useEffect(() => { void load() }, [role])
+  useEffect(() => {
+    void load()
+    if (role === 'super_admin') return
+    const timer = window.setInterval(() => void load(), 15000)
+    return () => window.clearInterval(timer)
+  }, [role])
   const send = async (event: FormEvent) => {
     event.preventDefault(); if (!firebaseDb || !memberId || !title.trim() || !body.trim()) return
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setNotice('')
     const result = await firebaseDb.from('messages').insert({ member_id: memberId, title: title.trim(), body: body.trim(), created_by: userId, created_at: new Date().toISOString(), read: false })
-    if (result.error) setError('বার্তা পাঠানো যায়নি। Firestore security rules প্রয়োগ করা হয়েছে কি না দেখুন.')
-    else { setTitle(''); setBody(''); setMemberId(''); await load() }
+    if (result.error) setError(`বার্তা পাঠানো যায়নি। ${result.error.message}`)
+    else { setTitle(''); setBody(''); setMemberId(''); setNotice('বার্তাটি সদস্যের অ্যাপ ইনবক্সে পাঠানো হয়েছে।'); await load() }
     setBusy(false)
   }
-  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · যোগাযোগ</div><h1>{role === 'super_admin' ? 'সদস্যকে ব্যক্তিগত বার্তা' : 'অ্যাডমিনের বার্তা'}</h1><p>{role === 'super_admin' ? 'একজন নির্দিষ্ট সদস্যকে বার্তা পাঠান' : 'অ্যাডমিনের পাঠানো আপনার জন্য বার্তা'}</p></div></div>{error && <div className="notice error-notice">{error}</div>}{role === 'super_admin' && <form className="panel entry-form" onSubmit={(event) => void send(event)}><div className="field-grid"><label>সদস্য বেছে নিন<select required value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">সদস্য বেছে নিন</option>{members.map((member) => <option key={member.id} value={member.id}>{member.member_id} · {member.full_name}</option>)}</select></label><label>বার্তার শিরোনাম<input required value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="settings-wide">বার্তা<textarea required rows={4} value={body} onChange={(event) => setBody(event.target.value)} /></label></div><button className="primary-button" disabled={busy || !members.length}>{busy ? 'পাঠানো হচ্ছে…' : 'বার্তা পাঠান'}</button></form>}<section className="panel records-panel" style={{ marginTop: 18 }}><div className="table-scroll"><table><thead><tr>{role === 'super_admin' && <th>সদস্য</th>}<th>শিরোনাম</th><th>বার্তা</th><th>পাঠানোর তারিখ</th></tr></thead><tbody>{messages.map((message) => <tr key={String(message.id)}>{role === 'super_admin' && <td>{members.find((member) => member.id === message.member_id)?.full_name ?? 'সদস্য'}</td>}<td>{String(message.title ?? '')}</td><td>{String(message.body ?? '')}</td><td>{String(message.created_at ?? '').slice(0, 10)}</td></tr>)}</tbody></table>{!messages.length && <div className="table-empty">এখনো কোনো বার্তা নেই</div>}</div></section></>
+  const deleteMessage = async (message: Record<string, unknown>) => {
+    if (!firebaseDb || typeof message.id !== 'string') return
+    if (!window.confirm(`“${String(message.title ?? 'বার্তা')}” স্থায়ীভাবে মুছে ফেলবেন?`)) return
+    setBusy(true); setError('')
+    const result = await firebaseDb.rpc('delete_record', { table: 'messages', id: message.id })
+    if (result.error) setError(`বার্তা মুছে ফেলা যায়নি। ${result.error.message}`)
+    else { setMessages((current) => current.filter((item) => item.id !== message.id)); setNotice('বার্তাটি মুছে ফেলা হয়েছে।') }
+    setBusy(false)
+  }
+  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · যোগাযোগ</div><h1>{role === 'super_admin' ? 'সদস্যকে ব্যক্তিগত বার্তা' : 'অ্যাডমিনের বার্তা'}</h1><p>{role === 'super_admin' ? 'একজন নির্দিষ্ট সদস্যকে অ্যাপ ইনবক্সে বার্তা পাঠান' : 'অ্যাডমিনের পাঠানো আপনার অ্যাপ ইনবক্সের বার্তা'}</p></div></div>{error && <div className="notice error-notice">{error}</div>}{notice && <div className="notice success-notice">{notice}</div>}{role === 'super_admin' && <form className="panel entry-form" onSubmit={(event) => void send(event)}><div className="field-grid"><label>সদস্য বেছে নিন<select required value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">সদস্য বেছে নিন</option>{members.map((member) => <option key={member.id} value={member.id}>{member.member_id} · {member.full_name}</option>)}</select></label><label>বার্তার শিরোনাম<input required value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="settings-wide">বার্তা<textarea required rows={4} value={body} onChange={(event) => setBody(event.target.value)} /></label></div><button className="primary-button" disabled={busy || !members.length}>{busy ? 'পাঠানো হচ্ছে…' : 'বার্তা পাঠান'}</button></form>}<section className="panel records-panel" style={{ marginTop: 18 }}><div className="table-scroll"><table><thead><tr>{role === 'super_admin' && <th>সদস্য</th>}<th>শিরোনাম</th><th>বার্তা</th><th>পাঠানোর তারিখ</th>{role === 'super_admin' && <th>অবস্থা / ব্যবস্থা</th>}</tr></thead><tbody>{messages.map((message) => <tr key={String(message.id)}>{role === 'super_admin' && <td>{members.find((member) => member.id === message.member_id)?.full_name ?? 'সদস্য'}</td>}<td>{String(message.title ?? '')}</td><td>{String(message.body ?? '')}</td><td>{String(message.created_at ?? '').slice(0, 10)}</td>{role === 'super_admin' && <td className="row-actions"><span>{message.read === true ? 'পড়েছেন' : 'নতুন'}</span><button className="row-action row-delete" disabled={busy} onClick={() => void deleteMessage(message)}>মুছুন</button></td>}</tr>)}</tbody></table>{!messages.length && <div className="table-empty">এখনো কোনো বার্তা নেই</div>}</div></section></>
 }
 type FormField = { key: string; label: string; type?: string; required?: boolean; options?: { value: string; label: string }[] }
 type DepositReceipt = { kind: 'monthly' | 'annual'; receiptNumber: string; memberName: string; memberNumber: string; amount: number; date: string; period: string; paymentMethod: string; reference: string }
@@ -390,11 +429,12 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const [pageIndex, setPageIndex] = useState(0)
   const [totalRows, setTotalRows] = useState(0)
   const [receipt, setReceipt] = useState<DepositReceipt | null>(null)
-  const tablePages: TableKey[] = ['members', 'monthly_savings', 'annual_fees', 'financial_transactions', 'investments', 'qard_hasan_loans']
+  const tablePages: TableKey[] = ['members', 'monthly_savings', 'annual_fees', 'share_registry', 'financial_transactions', 'investments', 'qard_hasan_loans']
   const fields: Partial<Record<TableKey, FormField[]>> = {
     members: [{ key: 'full_name', label: 'পূর্ণ নাম', required: true }, { key: 'father_name', label: 'পিতার নাম' }, { key: 'mother_name', label: 'মাতার নাম' }, { key: 'mobile', label: 'সদস্যের ফোন নম্বর', required: true }, { key: 'email', label: 'সদস্যের Gmail (login)', type: 'email', required: true }, { key: 'whatsapp', label: 'হোয়াটসঅ্যাপ নম্বর' }, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'joining_date', label: 'যোগদানের তারিখ', type: 'date', required: true }, { key: 'present_address', label: 'বর্তমান ঠিকানা' }, { key: 'permanent_address', label: 'স্থায়ী ঠিকানা' }, { key: 'notes', label: 'অতিরিক্ত তথ্য' }],
     monthly_savings: [membersField, { key: 'amount', label: 'জমার পরিমাণ', type: 'number', required: true }, { key: 'collection_month', label: 'মাস', type: 'select', required: true, options: Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: monthName(i + 1) })) }, { key: 'collection_year', label: 'বছর', type: 'number', required: true }, { key: 'payment_date', label: 'জমার তারিখ', type: 'date', required: true }, { key: 'payment_method', label: 'পরিশোধ পদ্ধতি' }, { key: 'reference_number', label: 'রেফারেন্স নম্বর' }],
     annual_fees: [membersField, { key: 'financial_year', label: 'অর্থবছর', required: true }, { key: 'amount', label: 'ফি-এর পরিমাণ', type: 'number', required: true }, { key: 'payment_date', label: 'পরিশোধের তারিখ', type: 'date', required: true }, { key: 'payment_method', label: 'পরিশোধ পদ্ধতি' }],
+    share_registry: [membersField, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'share_value', label: 'শেয়ারের মূল্য', type: 'number', required: true }, { key: 'issue_date', label: 'ইস্যুর তারিখ', type: 'date', required: true }, { key: 'payment_status', label: 'পরিশোধ অবস্থা', type: 'select', required: true, options: [{ value: 'paid', label: 'পরিশোধিত' }, { value: 'unpaid', label: 'অপরিশোধিত' }] }, { key: 'ownership_status', label: 'মালিকানা অবস্থা', type: 'select', required: true, options: [{ value: 'active', label: 'সক্রিয়' }, { value: 'transferred', label: 'হস্তান্তরিত' }, { value: 'cancelled', label: 'বাতিল' }] }],
     financial_transactions: [{ key: 'transaction_date', label: 'লেনদেনের তারিখ', type: 'date', required: true }, { key: 'transaction_type', label: 'ধরন', type: 'select', required: true, options: [{ value: 'income', label: 'আয়' }, { value: 'expense', label: 'ব্যয়' }] }, { key: 'category', label: 'খাত', required: true }, { key: 'amount', label: 'পরিমাণ', type: 'number', required: true }, { key: 'description', label: 'বিবরণ', required: true }, { key: 'reference_number', label: 'রেফারেন্স নম্বর' }, { key: 'payment_method', label: 'পরিশোধ পদ্ধতি' }],
     investments: [{ key: 'title', label: 'বিনিয়োগের নাম', required: true }, { key: 'investment_type', label: 'বিনিয়োগের ধরন', required: true }, { key: 'invested_amount', label: 'বিনিয়োগকৃত অর্থ', type: 'number', required: true }, { key: 'current_value', label: 'বর্তমান মূল্য', type: 'number', required: true }, { key: 'start_date', label: 'শুরুর তারিখ', type: 'date', required: true }, { key: 'maturity_date', label: 'মেয়াদপূর্তির তারিখ', type: 'date' }, { key: 'notes', label: 'বিবরণ' }],
     qard_hasan_loans: [membersField, { key: 'principal_amount', label: 'ঋণের পরিমাণ', type: 'number', required: true }, { key: 'disbursement_date', label: 'প্রদানের তারিখ', type: 'date', required: true }, { key: 'notes', label: 'বিবরণ' }],
@@ -403,6 +443,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     members: [{ key: 'member_id', label: 'সদস্য নম্বর' }, { key: 'full_name', label: 'নাম' }, { key: 'share_number', label: 'শেয়ার নম্বর' }, { key: 'mobile', label: 'মোবাইল' }, { key: 'email', label: 'লগইন Gmail' }, { key: 'joining_date', label: 'যোগদানের তারিখ' }, { key: 'status', label: 'অবস্থা' }],
     monthly_savings: [{ key: 'receipt_number', label: 'রসিদ নম্বর' }, { key: 'member_id', label: 'সদস্য আইডি' }, { key: 'collection_month', label: 'মাস' }, { key: 'collection_year', label: 'বছর' }, { key: 'amount', label: 'পরিমাণ', money: true }, { key: 'payment_date', label: 'তারিখ' }],
     annual_fees: [{ key: 'receipt_number', label: 'রসিদ নম্বর' }, { key: 'member_id', label: 'সদস্য আইডি' }, { key: 'financial_year', label: 'অর্থবছর' }, { key: 'amount', label: 'পরিমাণ', money: true }, { key: 'payment_date', label: 'তারিখ' }],
+    share_registry: [{ key: 'share_number', label: 'শেয়ার নম্বর' }, { key: 'member_id', label: 'সদস্য আইডি' }, { key: 'share_value', label: 'শেয়ারের মূল্য', money: true }, { key: 'payment_status', label: 'পরিশোধ' }, { key: 'ownership_status', label: 'মালিকানা' }, { key: 'issue_date', label: 'ইস্যুর তারিখ' }],
     financial_transactions: [{ key: 'transaction_number', label: 'লেনদেন নম্বর' }, { key: 'transaction_type', label: 'ধরন' }, { key: 'category', label: 'খাত' }, { key: 'description', label: 'বিবরণ' }, { key: 'amount', label: 'পরিমাণ', money: true }, { key: 'transaction_date', label: 'তারিখ' }],
     investments: [{ key: 'title', label: 'বিনিয়োগ' }, { key: 'investment_type', label: 'ধরন' }, { key: 'invested_amount', label: 'বিনিয়োগকৃত', money: true }, { key: 'current_value', label: 'বর্তমান মূল্য', money: true }, { key: 'status', label: 'অবস্থা' }],
     qard_hasan_loans: [{ key: 'member_id', label: 'সদস্য আইডি' }, { key: 'principal_amount', label: 'মূল ঋণ', money: true }, { key: 'outstanding_amount', label: 'বকেয়া', money: true }, { key: 'disbursement_date', label: 'প্রদানের তারিখ' }, { key: 'status', label: 'অবস্থা' }],
@@ -411,6 +452,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     members: ['member_id','share_number','full_name','father_name','mother_name','mobile','whatsapp','email','present_address','permanent_address','notes'],
     monthly_savings: ['receipt_number','payment_method','reference_number','notes'],
     annual_fees: ['receipt_number','financial_year','payment_method','reference_number','notes'],
+    share_registry: ['share_number','payment_status','ownership_status'],
     financial_transactions: ['transaction_number','category','description','reference_number','payment_method'],
     investments: ['title','investment_type','status','notes'],
     qard_hasan_loans: ['notes','status'],
@@ -425,7 +467,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     const query = await builder.order('created_at', { ascending: false }).range(targetPage * 100, targetPage * 100 + 99)
     if (query.error) { setError('এই পাতার তথ্য আনা যায়নি। সংযোগ ঠিক করে আবার রিফ্রেশ করুন।'); setRows([]); setTotalRows(0) }
     else { setRows((query.data ?? []) as Record<string, unknown>[]); setTotalRows(query.count ?? 0) }
-    if (['monthly_savings', 'annual_fees'].includes(page)) {
+    if (['monthly_savings', 'annual_fees', 'share_registry'].includes(page)) {
       const result = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name').order('member_number').range(from,to))
       if (!result.error) setMembers((result.data ?? []) as { id: string; member_id: string; full_name: string }[])
     }
@@ -490,6 +532,18 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     else { setPageIndex(0); await load(0); setError(`${fullName}র সদস্য-পরিচয় ও লগইন মুছে গেছে। আর্থিক হিসাব পরিচয়হীনভাবে সংরক্ষিত আছে।`) }
     setSaving(false)
   }
+  const deleteRecord = async (row: Record<string, unknown>) => {
+    if (!firebaseDb || typeof row.id !== 'string') return
+    const identity = String(row.receipt_number ?? row.transaction_number ?? row.share_number ?? row.title ?? row.full_name ?? row.id)
+    const money = row.amount ?? row.share_value ?? row.principal_amount
+    const extra = money === undefined ? '' : ` · ৳${new Intl.NumberFormat('bn-BD').format(Number(money))}`
+    if (!window.confirm(`“${identity}${extra}” রেকর্ডটি স্থায়ীভাবে মুছবেন?${['monthly_savings', 'annual_fees', 'share_registry', 'financial_transactions'].includes(page) ? ' এর সাথে যুক্ত ledger এন্ট্রিও মুছে যাবে।' : ''}`)) return
+    setSaving(true); setError('')
+    const result = await firebaseDb.rpc('delete_record', { table: page, id: row.id })
+    if (result.error) setError(`রেকর্ড মুছে ফেলা যায়নি। ${result.error.message}`)
+    else { setError('রেকর্ডটি মুছে ফেলা হয়েছে।'); await load(pageIndex) }
+    setSaving(false)
+  }
     if (page === 'funds') return <FundModule label={label} />
   if (page === 'messages') return <MessagesModule role={role} userId={userId} />
   if (page === 'reports') return <ReportModule label={label} />
@@ -520,11 +574,11 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
         </section>
       </div>
     )}
-    <section className="panel records-panel"><div className="records-toolbar"><b>{label} তালিকা</b><input aria-label="সব রেকর্ডে খুঁজুন" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="সব রেকর্ডে খুঁজুন…" /><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr>{currentColumns.map((col) => <th key={col.key}>{col.label}</th>)}{page === 'members' && <th>ব্যবস্থা</th>}</tr></thead><tbody>{visibleRows.map((row, index) => <tr key={String(row.id ?? index)}>{currentColumns.map((col) => <td key={col.key}>{col.money ? fmt(Number(row[col.key] ?? 0)) : col.key === 'member_id' && page !== 'members' ? (members.find((m) => m.id === row.member_id)?.member_id ?? String(row[col.key] ?? '').slice(0,8)) : displayValue(col.key, row[col.key])}</td>)}{page === 'members' && <td className="row-actions"><button className="row-action row-edit" onClick={() => { setEditing(row); setFormOpen(true) }}>সম্পাদনা</button><button className="row-action row-delete" disabled={saving} onClick={() => void deleteMember(row)}>স্থায়ীভাবে মুছুন</button></td>}</tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !visibleRows.length && <div className="table-empty">{search ? 'এই খোঁজে কোনো রেকর্ড নেই।' : 'এখনো কোনো তথ্য নেই। বাস্তব তথ্য যোগ হলে এখানে দেখা যাবে।'}</div>}</div><div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil(totalRows / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= totalRows || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div></section></>
+    <section className="panel records-panel"><div className="records-toolbar"><b>{label} তালিকা</b><input aria-label="সব রেকর্ডে খুঁজুন" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="সব রেকর্ডে খুঁজুন…" /><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr>{currentColumns.map((col) => <th key={col.key}>{col.label}</th>)}<th>ব্যবস্থা</th></tr></thead><tbody>{visibleRows.map((row, index) => <tr key={String(row.id ?? index)}>{currentColumns.map((col) => <td key={col.key}>{col.money ? fmt(Number(row[col.key] ?? 0)) : col.key === 'member_id' && page !== 'members' ? (members.find((m) => m.id === row.member_id)?.member_id ?? String(row[col.key] ?? '').slice(0,8)) : displayValue(col.key, row[col.key])}</td>)}<td className="row-actions">{page === 'members' && <button className="row-action row-edit" disabled={saving} onClick={() => { setEditing(row); setFormOpen(true) }}>সম্পাদনা</button>}{page === 'members' ? <button className="row-action row-delete" disabled={saving} onClick={() => void deleteMember(row)}>স্থায়ীভাবে মুছুন</button> : <button className="row-action row-delete" disabled={saving} onClick={() => void deleteRecord(row)} aria-label={`${String(row.id)} মুছুন`}><Trash2 size={14} /> মুছুন</button>}</td></tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !visibleRows.length && <div className="table-empty">{search ? 'এই খোঁজে কোনো রেকর্ড নেই।' : 'এখনো কোনো তথ্য নেই। বাস্তব তথ্য যোগ হলে এখানে দেখা যাবে।'}</div>}</div><div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil(totalRows / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= totalRows || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div></section></>
 }
 
 function FundModule({ label }: { label: string }) {
-  const [rows, setRows] = useState<{ transaction_number: string; transaction_date: string; category: string; amount: number; description: string; reference_number: string | null }[]>([])
+  const [rows, setRows] = useState<{ id: string; transaction_number: string; transaction_date: string; category: string; amount: number; description: string; reference_number: string | null }[]>([])
   const [loading, setLoading] = useState(true)
   const [formOpen, setFormOpen] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -532,9 +586,9 @@ function FundModule({ label }: { label: string }) {
   const load = async () => {
     if (!firebaseDb) return
     setLoading(true)
-    const result = await fetchAllRows((from,to) => firebaseDb!.from('financial_transactions').select('transaction_number,transaction_date,category,amount,description,reference_number').eq('transaction_type', 'fund').order('transaction_date', { ascending: false }).range(from,to))
+    const result = await fetchAllRows((from,to) => firebaseDb!.from('financial_transactions').select('id,transaction_number,transaction_date,category,amount,description,reference_number').eq('transaction_type', 'fund').order('transaction_date', { ascending: false }).range(from,to))
     if (result.error) { setError('সব তহবিলের তথ্য আনা যায়নি। সংযোগ ঠিক করে আবার রিফ্রেশ করুন।'); setRows([]) }
-    else { setRows((result.data ?? []) as { transaction_number: string; transaction_date: string; category: string; amount: number; description: string; reference_number: string | null }[]); setError('') }
+    else { setRows((result.data ?? []) as { id: string; transaction_number: string; transaction_date: string; category: string; amount: number; description: string; reference_number: string | null }[]); setError('') }
     setLoading(false)
   }
   useEffect(() => { void load() }, [])
@@ -548,8 +602,16 @@ function FundModule({ label }: { label: string }) {
     else { setFormOpen(false); await load() }
     setSaving(false)
   }
+  const deleteFund = async (row: { id: string; transaction_number: string; amount: number }) => {
+    if (!firebaseDb || !window.confirm(`“${row.transaction_number} · ${fmt(Number(row.amount))}” তহবিলের রেকর্ড স্থায়ীভাবে মুছবেন? এর ledger এন্ট্রিও মুছে যাবে।`)) return
+    setSaving(true); setError('')
+    const result = await firebaseDb.rpc('delete_record', { table: 'financial_transactions', id: row.id })
+    if (result.error) setError(`তহবিলের রেকর্ড মুছে ফেলা যায়নি। ${result.error.message}`)
+    else await load()
+    setSaving(false)
+  }
   const total = rows.reduce((sum, row) => sum + Number(row.amount), 0)
-  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · তহবিল</div><h1>{label}</h1><p>আসল ledger-এ থাকা সব তহবিল বরাদ্দ ও লেনদেন</p></div><button className="primary-button" onClick={() => setFormOpen(true)}><Plus size={17} /> নতুন বরাদ্দ</button></div>{error && <div className="notice error-notice">{error}</div>}<article className="metric-card fund-total"><div className="metric-icon green"><HeartHandshake size={19} /></div><span className="metric-label">তালিকাভুক্ত মোট তহবিল বরাদ্দ</span><strong>{loading ? '…' : fmt(total)}</strong><span className="metric-foot">সব বাস্তব ledger রেকর্ডের যোগফল</span></article><section className="panel records-panel fund-records"><div className="records-toolbar"><b>তহবিলের লেনদেন</b><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr><th>লেনদেন নম্বর</th><th>খাত</th><th>বিবরণ</th><th>পরিমাণ</th><th>তারিখ</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_number}><td>{row.transaction_number}</td><td>খিদমতে খালক</td><td>{row.description}</td><td>{fmt(Number(row.amount))}</td><td>{prettyDate(row.transaction_date)}</td></tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !rows.length && <div className="table-empty">এখনো কোনো তহবিল বরাদ্দ নেই।</div>}</div></section>{formOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setFormOpen(false) }}><section className="entry-modal"><div className="modal-heading"><div><b>নতুন তহবিল বরাদ্দ</b><span>সংরক্ষণ করলে ledger-এ হিসাব তৈরি হবে</span></div><button className="close-modal" onClick={() => setFormOpen(false)} aria-label="বন্ধ"><X size={18} /></button></div><form className="entry-form" onSubmit={add}><div className="field-grid"><label>বরাদ্দের পরিমাণ<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>তারিখ<input name="transaction_date" type="date" required defaultValue={new Date().toISOString().slice(0,10)} /></label><label>বিবরণ<input name="description" required /></label><label>রেফারেন্স নম্বর<input name="reference_number" /></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setFormOpen(false)}>বাতিল</button><button className="primary-button" disabled={saving}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'বরাদ্দ সংরক্ষণ করুন'}</button></div></form></section></div>}</>
+  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · তহবিল</div><h1>{label}</h1><p>আসল ledger-এ থাকা সব তহবিল বরাদ্দ ও লেনদেন</p></div><button className="primary-button" onClick={() => setFormOpen(true)}><Plus size={17} /> নতুন বরাদ্দ</button></div>{error && <div className="notice error-notice">{error}</div>}<article className="metric-card fund-total"><div className="metric-icon green"><HeartHandshake size={19} /></div><span className="metric-label">তালিকাভুক্ত মোট তহবিল বরাদ্দ</span><strong>{loading ? '…' : fmt(total)}</strong><span className="metric-foot">সব বাস্তব ledger রেকর্ডের যোগফল</span></article><section className="panel records-panel fund-records"><div className="records-toolbar"><b>তহবিলের লেনদেন</b><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr><th>লেনদেন নম্বর</th><th>খাত</th><th>বিবরণ</th><th>পরিমাণ</th><th>তারিখ</th><th>ব্যবস্থা</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_number}><td>{row.transaction_number}</td><td>খিদমতে খালক</td><td>{row.description}</td><td>{fmt(Number(row.amount))}</td><td>{prettyDate(row.transaction_date)}</td><td><button className="row-action row-delete" disabled={saving} onClick={() => void deleteFund(row)}><Trash2 size={14} /> মুছুন</button></td></tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !rows.length && <div className="table-empty">এখনো কোনো তহবিল বরাদ্দ নেই।</div>}</div></section>{formOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setFormOpen(false) }}><section className="entry-modal"><div className="modal-heading"><div><b>নতুন তহবিল বরাদ্দ</b><span>সংরক্ষণ করলে ledger-এ হিসাব তৈরি হবে</span></div><button className="close-modal" onClick={() => setFormOpen(false)} aria-label="বন্ধ"><X size={18} /></button></div><form className="entry-form" onSubmit={add}><div className="field-grid"><label>বরাদ্দের পরিমাণ<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>তারিখ<input name="transaction_date" type="date" required defaultValue={new Date().toISOString().slice(0,10)} /></label><label>বিবরণ<input name="description" required /></label><label>রেফারেন্স নম্বর<input name="reference_number" /></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setFormOpen(false)}>বাতিল</button><button className="primary-button" disabled={saving}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'বরাদ্দ সংরক্ষণ করুন'}</button></div></form></section></div>}</>
 }
 
 function ReportModule({ label }: { label: string }) {

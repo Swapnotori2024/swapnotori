@@ -184,7 +184,10 @@ class QueryBuilder implements PromiseLike<Result> {
       const page = rows.slice(this.offset, this.rowLimit === null ? undefined : this.offset + this.rowLimit)
       const data = this.head ? null : page.map((row) => this.project(row))
       if (this.mode === 'update' || this.mode === 'delete') {
-        if (!admin) return { data: null, error: { message: 'Only the super administrator can change records.' } }
+        const memberReadUpdate = !admin && this.mode === 'update' && this.table === 'messages'
+          && Object.keys(this.values as object).length === 1 && 'read' in (this.values as object)
+          && (this.values as Record<string, unknown>).read === true
+        if (!admin && !memberReadUpdate) return { data: null, error: { message: 'Only the super administrator can change records.' } }
         const batch = writeBatch(db)
         for (const row of page) {
           const reference = doc(db, this.table, String((row as any).id))
@@ -307,6 +310,32 @@ async function rpc(name: string, args: Record<string, any>): Promise<Result> {
       for (const line of lines) batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, ...line, created_at: now() })
       await batch.commit()
       return { data: transaction, error: null }
+    }
+    if (name === 'delete_record') {
+      const table = String(args.table), id = String(args.id)
+      const deletable = ['monthly_savings', 'annual_fees', 'financial_transactions', 'investments', 'qard_hasan_loans', 'share_registry', 'messages']
+      if (!deletable.includes(table) || !id) throw new Error('এই রেকর্ড মুছে ফেলা সমর্থিত নয়।')
+      const sourceRef = doc(db, table, id), source = await getDoc(sourceRef)
+      if (!source.exists()) throw new Error('রেকর্ডটি আর পাওয়া যাচ্ছে না। তালিকা রিফ্রেশ করুন।')
+      const batch = writeBatch(db)
+      const transactionIds = new Set<string>()
+      if (table === 'financial_transactions') transactionIds.add(id)
+      if (['monthly_savings', 'annual_fees'].includes(table)) {
+        const matches = await getDocs(query(collection(db, 'financial_transactions'), where('transaction_number', '==', `SWT-COL-${id}`)))
+        for (const item of matches.docs) transactionIds.add(item.id)
+      }
+      if (table === 'share_registry' && source.data().payment_status === 'paid') {
+        const matches = await getDocs(query(collection(db, 'financial_transactions'), where('transaction_number', '==', `SWT-SHR-${id}`)))
+        for (const item of matches.docs) transactionIds.add(item.id)
+      }
+      for (const transactionId of transactionIds) {
+        const ledger = await getDocs(query(collection(db, 'ledger_entries'), where('transaction_id', '==', transactionId)))
+        for (const entry of ledger.docs) batch.delete(entry.ref)
+        if (!(table === 'financial_transactions' && transactionId === id)) batch.delete(doc(db, 'financial_transactions', transactionId))
+      }
+      batch.delete(sourceRef)
+      await batch.commit()
+      return { data: null, error: null }
     }
     if (name === 'delete_member_and_anonymize') {
       const memberId = String(args.target_member_id), memberRef = doc(db, 'members', memberId), member = await getDoc(memberRef)
