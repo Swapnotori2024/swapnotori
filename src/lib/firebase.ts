@@ -3,6 +3,7 @@ import {
   deleteUser,
   getAuth,
   onAuthStateChanged,
+  reload,
   sendPasswordResetEmail,
   sendEmailVerification,
   signInWithEmailAndPassword,
@@ -48,8 +49,7 @@ const normalizedPhone = (raw: string) => {
   if (digits.startsWith('1') && digits.length === 10) return `+880${digits}`
   return raw.startsWith('+') ? raw : `+${digits}`
 }
-const phoneKey = (raw: string) => normalizedPhone(raw).replace(/\D/g, '')
-const memberAuthEmail = (raw: string) => `member.${phoneKey(raw)}@members.swapnotori.app`
+const emailKey = (raw: string) => raw.trim().toLowerCase()
 
 export type FirebaseSession = { user: { id: string; email: string | null; phone_number: string | null; emailVerified: boolean; app_metadata: { provider: string } } }
 type Result = { data: any; error: { message: string; code?: string } | null; count?: number }
@@ -74,11 +74,11 @@ async function syncProfile(user: User | null) {
     await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, email: SUPER_ADMIN_EMAIL, role: 'super_admin', updated_at: now() }, { merge: true })
     return
   }
-  if (user.email?.startsWith('member.') && user.email.endsWith('@members.swapnotori.app')) {
-    const key = user.email.slice('member.'.length, -'@members.swapnotori.app'.length)
-    const access = await getDoc(doc(db, 'member_phone_index', key))
+  if (user.email && user.emailVerified) {
+    const key = emailKey(user.email)
+    const access = await getDoc(doc(db, 'member_email_index', key))
     if (access.exists() && access.data().auth_email === user.email && access.data().status !== 'inactive') {
-      await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, phone: access.data().phone, phone_key: key, member_id: access.data().member_id, role: 'member', updated_at: now() }, { merge: true })
+      await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, email: user.email, email_key: key, member_id: access.data().member_id, role: 'member', updated_at: now() }, { merge: true })
     }
   }
 }
@@ -178,19 +178,18 @@ class QueryBuilder implements PromiseLike<Result> {
           else {
             const patch = { ...this.values as object, updated_at: now() } as Record<string, any>
             if (this.table === 'members') {
-              const oldKey = phoneKey(String((row as any).mobile ?? ''))
-              const nextPhone = normalizedPhone(String(patch.mobile ?? (row as any).mobile ?? ''))
-              const nextKey = phoneKey(nextPhone)
-              if (!nextKey) throw new Error('সদস্যের ফোন নম্বর দিতে হবে।')
-              patch.mobile = nextPhone
-              const nextIndex = await getDoc(doc(db, 'member_phone_index', nextKey))
-              if (nextIndex.exists() && nextIndex.data().member_id !== String((row as any).id)) throw new Error('এই ফোন নম্বর অন্য সদস্যের সাথে যুক্ত আছে।')
-              if (oldKey !== nextKey) {
-                batch.delete(doc(db, 'member_phone_index', oldKey))
-                const oldProfiles = await getDocs(query(collection(db, 'profiles'), where('phone_key', '==', oldKey)))
+              const oldKey = emailKey(String((row as any).email ?? ''))
+              const nextEmail = emailKey(String(patch.email ?? (row as any).email ?? ''))
+              if (!nextEmail.endsWith('@gmail.com')) throw new Error('সদস্যের একটি বৈধ Gmail address দিতে হবে।')
+              if (nextEmail === SUPER_ADMIN_EMAIL) throw new Error('Super Admin Gmail সদস্যের জন্য ব্যবহার করা যাবে না।')
+              const nextIndex = await getDoc(doc(db, 'member_email_index', nextEmail))
+              if (nextIndex.exists() && nextIndex.data().member_id !== String((row as any).id)) throw new Error('এই Gmail অন্য সদস্যের সাথে যুক্ত আছে।')
+              if (oldKey && oldKey !== nextEmail) {
+                batch.delete(doc(db, 'member_email_index', oldKey))
+                const oldProfiles = await getDocs(query(collection(db, 'profiles'), where('email_key', '==', oldKey)))
                 for (const oldProfile of oldProfiles.docs) batch.delete(oldProfile.ref)
               }
-              batch.set(doc(db, 'member_phone_index', nextKey), { member_id: String((row as any).id), phone: nextPhone, auth_email: memberAuthEmail(nextPhone), status: patch.status ?? (row as any).status ?? 'active', updated_at: now() })
+              batch.set(doc(db, 'member_email_index', nextEmail), { member_id: String((row as any).id), auth_email: nextEmail, status: patch.status ?? (row as any).status ?? 'active', updated_at: now() })
             }
             batch.update(reference, patch as any)
           }
@@ -225,6 +224,10 @@ class QueryBuilder implements PromiseLike<Result> {
           const existing = await getDocs(query(collection(db!, 'members'), where('mobile', '==', data.mobile)))
           if (existing.docs.some((entry) => entry.id !== id)) throw new Error('এই ফোন নম্বর অন্য সদস্যের সাথে যুক্ত আছে।')
           if (!data.member_id) data.member_id = `SWT-${String((await getDocs(collection(db!, 'members'))).size + 1).padStart(3, '0')}`
+          data.email = emailKey(String(data.email ?? ''))
+          if (!String(data.email).endsWith('@gmail.com') || data.email === SUPER_ADMIN_EMAIL) throw new Error('সদস্যের জন্য আলাদা বৈধ Gmail দিতে হবে।')
+          const byEmail = await getDocs(query(collection(db!, 'members'), where('email', '==', data.email)))
+          if (byEmail.docs.some((entry) => entry.id !== id)) throw new Error('এই Gmail অন্য সদস্যের সাথে যুক্ত আছে।')
         }
         if (this.table === 'share_registry' && !data.share_number) data.share_number = `100/${String((await getDocs(collection(db!, 'share_registry'))).size + 1).padStart(2, '0')}`
         if (this.table === 'messages') { data.created_by = userId; data.created_at = now() }
@@ -233,10 +236,10 @@ class QueryBuilder implements PromiseLike<Result> {
           await setDoc(doc(db!, this.table, key), data, { merge: true })
           data.id = key
         } else if (this.table === 'members') {
-          const key = phoneKey(String(data.mobile ?? ''))
+          const key = emailKey(String(data.email ?? ''))
           const batch = writeBatch(db!)
           batch.set(doc(db!, this.table, id), data)
-          batch.set(doc(db!, 'member_phone_index', key), { member_id: id, phone: data.mobile, auth_email: memberAuthEmail(String(data.mobile)), status: data.status ?? 'active', updated_at: now() })
+          batch.set(doc(db!, 'member_email_index', key), { member_id: id, auth_email: key, status: data.status ?? 'active', updated_at: now() })
           await batch.commit()
         } else await setDoc(doc(db!, this.table, id), data)
         if (this.table === 'monthly_savings' || this.table === 'annual_fees') await this.postCollectionIncome(data, userId)
@@ -296,7 +299,8 @@ async function rpc(name: string, args: Record<string, any>): Promise<Result> {
       if (!member.exists()) throw new Error('member not found')
       const collections = ['monthly_savings', 'annual_fees', 'share_registry', 'share_transfers', 'qard_hasan_loans', 'financial_transactions']
       const batches: ReturnType<typeof writeBatch>[] = [writeBatch(db)]
-      batches[0].delete(doc(db, 'member_phone_index', phoneKey(String(member.data().mobile ?? ''))))
+      const memberEmailKey = emailKey(String(member.data().email ?? ''))
+      if (memberEmailKey) batches[0].delete(doc(db, 'member_email_index', memberEmailKey))
       let batchIndex = 0, operationCount = 0
       const write = (ref: ReturnType<typeof doc>, patch: Record<string, unknown>) => {
         if (operationCount >= 450) { batches.push(writeBatch(db!)); batchIndex++ ; operationCount = 0 }
@@ -349,37 +353,39 @@ const authApi = {
     try { const result = await createUserWithEmailAndPassword(auth!, email.trim().toLowerCase(), password); await sendEmailVerification(result.user); await signOut(auth!); return { error: null } } catch (error) { return { error } }
   },
   async signInWithOAuth(_input?: unknown) { try { await signInWithPopup(auth!, new GoogleAuthProvider()); return { error: null } } catch (error) { return { error } } },
-  async memberSignIn(phone: string, password: string) {
+  async memberSignIn(email: string, password: string) {
     try {
       if (!auth || !db) throw new Error('Firebase is not configured.')
-      const result = await signInWithEmailAndPassword(auth, memberAuthEmail(phone), password)
-      const key = phoneKey(phone), access = await getDoc(doc(db, 'member_phone_index', key))
-      if (!access.exists() || access.data().auth_email !== result.user.email || access.data().status === 'inactive') {
+      const result = await signInWithEmailAndPassword(auth, emailKey(email), password)
+      await reload(result.user)
+      if (!result.user.emailVerified) {
         await signOut(auth)
-        throw new Error('এই নম্বরটি প্রশাসকের সক্রিয় সদস্য তালিকায় নেই।')
+        throw new Error('Gmail-এ পাঠানো verification email আগে confirm করুন।')
       }
+      const key = emailKey(email), access = await getDoc(doc(db, 'member_email_index', key))
+      if (!access.exists() || access.data().auth_email !== result.user.email || access.data().status === 'inactive') { await signOut(auth); throw new Error('এই Gmail Super Admin-এর সক্রিয় সদস্য তালিকায় নেই।') }
       await syncProfile(result.user)
       const profile = await getDoc(doc(db, 'profiles', result.user.uid))
-      if (profile.data()?.role !== 'member' || !profile.data()?.member_id) { await signOut(auth); throw new Error('এই নম্বরটি প্রশাসকের সক্রিয় সদস্য তালিকায় নেই।') }
+      if (profile.data()?.role !== 'member' || !profile.data()?.member_id) { await signOut(auth); throw new Error('এই Gmail-এর সদস্য account অনুমোদিত নয়।') }
       return { error: null }
-    } catch (error) { const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/invalid-credential' ? 'ফোন নম্বর বা পাসওয়ার্ড সঠিক নয়।' : failure.message ?? 'লগইন করা যায়নি।' } } }
+    } catch (error) { if (auth?.currentUser) await signOut(auth); const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/invalid-credential' ? 'Gmail বা পাসওয়ার্ড সঠিক নয়।' : failure.message ?? 'লগইন করা যায়নি।' } } }
   },
-  async memberSignUp(phone: string, password: string) {
+  async memberSignUp(email: string, password: string) {
     try {
       if (!auth || !db) throw new Error('Firebase is not configured.')
-      const normalized = normalizedPhone(phone), email = memberAuthEmail(normalized), key = phoneKey(normalized)
-      const result = await createUserWithEmailAndPassword(auth, email, password)
+      const normalizedEmail = emailKey(email)
+      if (!normalizedEmail.endsWith('@gmail.com') || normalizedEmail === SUPER_ADMIN_EMAIL) throw new Error('Super Admin-কে আগে দেওয়া নিজের Gmail address ব্যবহার করুন।')
+      const result = await createUserWithEmailAndPassword(auth, normalizedEmail, password)
       try {
-        const access = await getDoc(doc(db, 'member_phone_index', key))
-        if (!access.exists() || access.data().auth_email !== email || access.data().status === 'inactive') throw new Error('এই ফোন নম্বরটি Super Admin-এর সক্রিয় সদস্য তালিকায় নেই। আগে তাকে সদস্য হিসেবে যোগ করতে বলুন।')
-        await syncProfile(result.user)
-        const profile = await getDoc(doc(db, 'profiles', result.user.uid))
-        if (profile.data()?.role !== 'member') throw new Error('সদস্য account অনুমোদিত হয়নি। প্রশাসকের সাথে যোগাযোগ করুন।')
+        const access = await getDoc(doc(db, 'member_email_index', normalizedEmail))
+        if (!access.exists() || access.data().auth_email !== normalizedEmail || access.data().status === 'inactive') throw new Error('এই Gmail Super Admin-এর সক্রিয় সদস্য তালিকায় নেই। আগে তাকে সদস্য হিসেবে যোগ করতে বলুন।')
+        await sendEmailVerification(result.user)
+        await signOut(auth)
       } catch (error) { await deleteUser(result.user); throw error }
       return { error: null }
-    } catch (error) { const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/email-already-in-use' ? 'এই নম্বরের account আগে থেকেই আছে। লগইন করুন।' : failure.message ?? 'সদস্য account খোলা যায়নি।' } } }
+    } catch (error) { const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/email-already-in-use' ? 'এই Gmail-এর account আগে থেকেই আছে। লগইন করুন।' : failure.message ?? 'সদস্য account খোলা যায়নি।' } } }
   },
-  async signInWithOtp(_input?: unknown) { return { error: { message: 'Email sign-in has been replaced with member phone verification.' } } },
+  async signInWithOtp(_input?: unknown) { return { error: { message: 'সদস্যরা আগে অনুমোদিত Gmail ও password দিয়ে account খুলে email verify করে প্রবেশ করবেন।' } } },
   async resetPasswordForEmail(email: string, _options?: unknown) { try { await sendPasswordResetEmail(auth!, email.trim().toLowerCase()); return { error: null } } catch (error) { return { error } } },
   async updateUser({ password }: { password: string }) { try { await updatePassword(auth!.currentUser!, password); return { error: null } } catch (error) { return { error } } },
   async getUser() { const user = auth?.currentUser; return { data: { user: user ? { id: user.uid, email: user.email } : null }, error: null } },

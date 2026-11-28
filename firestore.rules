@@ -8,13 +8,13 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
     function profile() { return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data; }
-    function isMember() { return signedIn() && profile().role == 'member'; }
+    function isMember() { return signedIn() && request.auth.token.email_verified == true && profile().role == 'member'; }
     function owns(memberId) {
       return isMember() && profile().member_id == memberId
         && get(/databases/$(database)/documents/members/$(memberId)).data.status != 'inactive';
     }
 
-    match /member_phone_index/{phoneKey} {
+    match /member_email_index/{emailKey} {
       allow get: if isAdmin() || signedIn() && resource.data.auth_email == request.auth.token.email;
       allow list: if isAdmin();
       allow create, update, delete: if isAdmin();
@@ -25,10 +25,11 @@ service cloud.firestore {
       allow create, update: if isAdmin() && uid == request.auth.uid
         || signedIn() && uid == request.auth.uid
           && request.resource.data.role == 'member'
-          && request.resource.data.phone_key is string
-          && exists(/databases/$(database)/documents/member_phone_index/$(request.resource.data.phone_key))
-          && get(/databases/$(database)/documents/member_phone_index/$(request.resource.data.phone_key)).data.auth_email == request.auth.token.email
-          && get(/databases/$(database)/documents/member_phone_index/$(request.resource.data.phone_key)).data.member_id == request.resource.data.member_id;
+          && request.auth.token.email_verified == true
+          && request.resource.data.email_key == request.auth.token.email
+          && exists(/databases/$(database)/documents/member_email_index/$(request.resource.data.email_key))
+          && get(/databases/$(database)/documents/member_email_index/$(request.resource.data.email_key)).data.auth_email == request.auth.token.email
+          && get(/databases/$(database)/documents/member_email_index/$(request.resource.data.email_key)).data.member_id == request.resource.data.member_id;
       allow delete: if isAdmin();
     }
 
