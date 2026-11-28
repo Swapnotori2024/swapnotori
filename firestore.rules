@@ -38,6 +38,11 @@ service cloud.firestore {
       allow create, update, delete: if isAdmin();
     }
 
+    match /payment_accounts/{accountId} {
+      allow read: if isAdmin() || owns(profile().member_id);
+      allow create, update, delete: if isAdmin();
+    }
+
     match /messages/{messageId} {
       allow read: if isAdmin() || owns(resource.data.member_id);
       allow create: if isAdmin()

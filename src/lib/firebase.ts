@@ -145,6 +145,9 @@ class QueryBuilder implements PromiseLike<Result> {
           const memberId = await ownMemberId()
           if (!memberId) return { data: null, error: { message: 'This phone number is not linked to a member.' } }
           if (!filters.some((f) => f.field === 'member_id')) filters.push({ field: 'member_id', op: '==', value: memberId })
+        } else if (this.table === 'payment_accounts') {
+          const memberId = await ownMemberId()
+          if (!memberId) return { data: null, error: { message: 'এই পেমেন্ট তথ্য শুধু অনুমোদিত সদস্যরা দেখতে পারবেন।' } }
         } else if (this.table !== 'profiles' && this.table !== 'notifications') return { data: null, error: { message: 'This information is only available to the administrator.' } }
         if (this.table === 'notifications' && !filters.some((f) => f.field === 'visible_to_members')) filters.push({ field: 'visible_to_members', op: '==', value: true })
       }
@@ -315,7 +318,7 @@ async function rpc(name: string, args: Record<string, any>): Promise<Result> {
     }
     if (name === 'delete_record') {
       const table = String(args.table), id = String(args.id)
-      const deletable = ['monthly_savings', 'annual_fees', 'financial_transactions', 'investments', 'qard_hasan_loans', 'share_registry', 'messages']
+      const deletable = ['monthly_savings', 'annual_fees', 'financial_transactions', 'investments', 'qard_hasan_loans', 'share_registry', 'messages', 'payment_accounts']
       if (!deletable.includes(table) || !id) throw new Error('এই রেকর্ড মুছে ফেলা সমর্থিত নয়।')
       const sourceRef = doc(db, table, id), source = await getDoc(sourceRef)
       if (!source.exists()) throw new Error('রেকর্ডটি আর পাওয়া যাচ্ছে না। তালিকা রিফ্রেশ করুন।')
