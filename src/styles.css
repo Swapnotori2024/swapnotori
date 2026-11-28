@@ -73,3 +73,24 @@ button,input,select{font-family:Bornomala,'Noto Sans Bengali',sans-serif}
 .receipt-share-feedback{margin-top:10px;font-size:12px}.receipt-share-feedback a{color:#176c4c;font-weight:700;text-decoration:underline;margin-left:5px}
 @media(max-width:520px){.receipt-paper.premium-cheque{min-height:300px;padding:20px 16px}.cheque-head{gap:8px}.cheque-head .receipt-brand{gap:7px}.cheque-head .receipt-brand img{width:42px;height:42px}.cheque-head .receipt-brand h2{font-size:20px}.cheque-head .receipt-brand span,.cheque-meta span{font-size:10px}.cheque-meta b{font-size:10px}.cheque-pay-row strong{font-size:16px}.cheque-member-details{gap:4px 7px}.cheque-member-details span{font-size:10px}.cheque-member-details b{font-size:11px}.cheque-amount{min-width:130px;padding:8px}.cheque-amount strong{font-size:18px}.cheque-footer{font-size:9px}.cheque-footer>div{min-width:100px}}
 @media print{@page{size:A5 landscape;margin:7mm}.receipt-dialog{width:100%!important;max-width:none!important}.receipt-paper.premium-cheque{box-sizing:border-box;width:100%;min-height:0;height:122mm;padding:10mm 12mm;border:1px solid #a78c42!important;border-radius:2mm!important;background:#fffef8!important;box-shadow:inset 0 0 0 1.5mm #fff,inset 0 0 0 1.7mm #e3d6a8!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}.cheque-head .receipt-brand img{width:15mm;height:15mm}.cheque-amount-row{margin-top:8mm;padding:6mm 0}.cheque-footer{margin-top:7mm}.cheque-meta span,.cheque-pay-row span,.cheque-member-details span,.cheque-amount span{font-size:10pt}.cheque-meta b,.cheque-member-details b{font-size:11pt}.cheque-pay-row strong{font-size:17pt}.cheque-amount strong{font-size:23pt}}
+@media print{
+  @page{size:210mm 100mm;margin:0}
+  html,body,#root{width:210mm!important;height:100mm!important;min-height:100mm!important;margin:0!important;padding:0!important;overflow:hidden!important}
+  body *{visibility:hidden!important}
+  .receipt-backdrop,.receipt-backdrop *{visibility:visible!important}
+  .receipt-backdrop{position:fixed!important;inset:0!important;display:block!important;width:210mm!important;height:100mm!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#fff!important}
+  .receipt-dialog{position:fixed!important;inset:0!important;width:210mm!important;height:100mm!important;max-height:none!important;margin:0!important;padding:0!important;overflow:hidden!important;background:#fff!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+  .receipt-paper.premium-cheque{box-sizing:border-box!important;display:block!important;width:210mm!important;height:100mm!important;min-height:100mm!important;max-height:100mm!important;margin:0!important;padding:6mm 8mm!important;overflow:hidden!important;border:1px solid #a78c42!important;border-radius:0!important;box-shadow:inset 0 0 0 1mm #fff,inset 0 0 0 1.2mm #e3d6a8!important;background:#fffef8!important;break-inside:avoid!important;page-break-inside:avoid!important;print-color-adjust:exact!important;-webkit-print-color-adjust:exact!important}
+  .receipt-toolbar,.receipt-actions,.receipt-share-feedback{display:none!important}
+  .cheque-head .receipt-brand img{width:14mm!important;height:14mm!important}
+  .cheque-head .receipt-brand h2{font-size:19pt!important}
+  .cheque-rule{margin:3mm 0!important}
+  .cheque-pay-row strong{font-size:15pt!important}
+  .cheque-amount-row{margin-top:3mm!important;padding:3mm 0!important}
+  .cheque-member-details{gap:1.5mm 3mm!important}
+  .cheque-member-details span,.cheque-meta span,.cheque-pay-row span,.cheque-amount span{font-size:8pt!important}
+  .cheque-member-details b,.cheque-meta b{font-size:9pt!important}
+  .cheque-amount{min-width:48mm!important;padding:2mm 4mm!important}
+  .cheque-amount strong{font-size:18pt!important}
+  .cheque-footer{margin-top:3mm!important;font-size:8pt!important}
+}
