@@ -353,6 +353,11 @@ const authApi = {
     try {
       if (!auth || !db) throw new Error('Firebase is not configured.')
       const result = await signInWithEmailAndPassword(auth, memberAuthEmail(phone), password)
+      const key = phoneKey(phone), access = await getDoc(doc(db, 'member_phone_index', key))
+      if (!access.exists() || access.data().auth_email !== result.user.email || access.data().status === 'inactive') {
+        await signOut(auth)
+        throw new Error('এই নম্বরটি প্রশাসকের সক্রিয় সদস্য তালিকায় নেই।')
+      }
       await syncProfile(result.user)
       const profile = await getDoc(doc(db, 'profiles', result.user.uid))
       if (profile.data()?.role !== 'member' || !profile.data()?.member_id) { await signOut(auth); throw new Error('এই নম্বরটি প্রশাসকের সক্রিয় সদস্য তালিকায় নেই।') }
