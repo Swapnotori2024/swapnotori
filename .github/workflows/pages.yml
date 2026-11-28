@@ -22,8 +22,12 @@ jobs:
       - run: npm ci
       - run: npm run build
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_FIREBASE_API_KEY: AIzaSyDZ7hEr7S3d1nxqxvlj71WEwI289YUeLDU
+          VITE_FIREBASE_AUTH_DOMAIN: swapnotori-app.firebaseapp.com
+          VITE_FIREBASE_PROJECT_ID: swapnotori-app
+          VITE_FIREBASE_STORAGE_BUCKET: swapnotori-app.firebasestorage.app
+          VITE_FIREBASE_MESSAGING_SENDER_ID: "686955836133"
+          VITE_FIREBASE_APP_ID: 1:686955836133:web:5e703280e0e5827c1e1a0c
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

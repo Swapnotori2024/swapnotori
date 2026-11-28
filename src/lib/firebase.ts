@@ -1,0 +1,357 @@
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  onAuthStateChanged,
+  RecaptchaVerifier,
+  sendPasswordResetEmail,
+  signInWithPhoneNumber,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updatePassword,
+  GoogleAuthProvider,
+  type User,
+} from 'firebase/auth'
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  getFirestore,
+  query,
+  setDoc,
+  where,
+  writeBatch,
+  type QueryConstraint,
+} from 'firebase/firestore'
+import { initializeApp } from 'firebase/app'
+
+const firebaseConfig = {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+}
+
+export const firebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.authDomain && firebaseConfig.projectId && firebaseConfig.appId)
+const app = firebaseConfigured ? initializeApp(firebaseConfig) : null
+const auth = app ? getAuth(app) : null
+const db = app ? getFirestore(app) : null
+const SUPER_ADMIN_EMAIL = 'swapnotoriapp@gmail.com'
+let phoneConfirmation: Awaited<ReturnType<typeof signInWithPhoneNumber>> | null = null
+let phoneVerifier: RecaptchaVerifier | null = null
+const now = () => new Date().toISOString()
+const normalizedPhone = (raw: string) => {
+  const digits = raw.replace(/\D/g, '')
+  if (digits.startsWith('8801') && digits.length === 13) return `+${digits}`
+  if (digits.startsWith('01') && digits.length === 11) return `+88${digits}`
+  if (digits.startsWith('1') && digits.length === 10) return `+880${digits}`
+  return raw.startsWith('+') ? raw : `+${digits}`
+}
+
+export type FirebaseSession = { user: { id: string; email: string | null; phone_number: string | null; emailVerified: boolean; app_metadata: { provider: string } } }
+type Result = { data: any; error: { message: string; code?: string } | null; count?: number }
+let memberIdCache: string | null = null
+
+const isAdmin = (user = auth?.currentUser) => Boolean(user?.email?.toLowerCase() === SUPER_ADMIN_EMAIL && user.emailVerified)
+const sessionFor = (user: User | null): FirebaseSession | null => user ? ({ user: { id: user.uid, email: user.email, phone_number: user.phoneNumber, emailVerified: user.emailVerified, app_metadata: { provider: user.providerData[0]?.providerId ?? '' } } }) : null
+
+async function ownMemberId() {
+  if (memberIdCache) return memberIdCache
+  const user = auth?.currentUser
+  if (!user?.phoneNumber || !db) return null
+  const found = await getDocs(query(collection(db, 'members'), where('mobile', '==', user.phoneNumber)))
+  memberIdCache = found.docs[0]?.id ?? null
+  return memberIdCache
+}
+
+async function syncProfile(user: User | null) {
+  memberIdCache = null
+  if (!user || !db) return
+  if (user.email?.toLowerCase() === SUPER_ADMIN_EMAIL && user.emailVerified) {
+    await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, email: SUPER_ADMIN_EMAIL, role: 'super_admin', updated_at: now() }, { merge: true })
+    return
+  }
+  if (user.phoneNumber) {
+    const memberId = await ownMemberId()
+    if (memberId) await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, phone: user.phoneNumber, member_id: memberId, role: 'member', updated_at: now() }, { merge: true })
+  }
+}
+
+class QueryBuilder implements PromiseLike<Result> {
+  private filters: { field: string; op: string; value: unknown }[] = []
+  private search: string | null = null
+  private sortField: string | null = null
+  private sortAscending = true
+  private offset = 0
+  private rowLimit: number | null = null
+  private returning = false
+  private selected = '*'
+  private head = false
+  private countRequested = false
+  private mode: 'read' | 'insert' | 'update' | 'upsert' | 'delete' = 'read'
+  private values: Record<string, unknown> | Record<string, unknown>[] = {}
+  private upsertKey = 'id'
+
+  constructor(private readonly table: string) {}
+  select(columns = '*', options?: { count?: string; head?: boolean }) { this.selected = columns; this.returning = this.mode !== 'read' || this.returning; this.countRequested = Boolean(options?.count); this.head = Boolean(options?.head); return this }
+  eq(field: string, value: unknown) { this.filters.push({ field, op: '==', value }); return this }
+  gte(field: string, value: unknown) { this.filters.push({ field, op: '>=', value }); return this }
+  lte(field: string, value: unknown) { this.filters.push({ field, op: '<=', value }); return this }
+  or(expression: string) { this.search = expression; return this }
+  order(field: string, options?: { ascending?: boolean }) { this.sortField = field; this.sortAscending = options?.ascending ?? true; return this }
+  range(from: number, to: number) { this.offset = Math.max(0, from); this.rowLimit = Math.max(0, to - from + 1); return this }
+  limit(value: number) { this.rowLimit = value; return this }
+  insert(values: Record<string, unknown> | Record<string, unknown>[]) { this.mode = 'insert'; this.values = values; return this }
+  update(values: Record<string, unknown>) { this.mode = 'update'; this.values = values; return this }
+  upsert(values: Record<string, unknown>, options?: { onConflict?: string }) { this.mode = 'upsert'; this.values = values; this.upsertKey = options?.onConflict ?? 'id'; return this }
+  delete() { this.mode = 'delete'; return this }
+
+  async single(): Promise<Result> {
+    const result = await this.execute()
+    if (result.error) return result
+    const rows = Array.isArray(result.data) ? result.data : result.data ? [result.data] : []
+    return rows.length === 1 ? { ...result, data: rows[0] } : { data: null, error: { message: 'Expected exactly one document.', code: 'PGRST116' } }
+  }
+  async maybeSingle(): Promise<Result> {
+    const result = await this.execute()
+    if (result.error) return result
+    const rows = Array.isArray(result.data) ? result.data : result.data ? [result.data] : []
+    return rows.length <= 1 ? { ...result, data: rows[0] ?? null } : { data: null, error: { message: 'Expected at most one document.', code: 'PGRST116' } }
+  }
+  then<TResult1 = Result, TResult2 = never>(onfulfilled?: ((value: Result) => TResult1 | PromiseLike<TResult1>) | null, onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null): PromiseLike<TResult1 | TResult2> {
+    return this.execute().then(onfulfilled ?? undefined, onrejected ?? undefined)
+  }
+
+  private async execute(): Promise<Result> {
+    if (!db || !auth) return { data: null, error: { message: 'Firebase is not configured.' } }
+    const user = auth.currentUser
+    const admin = isAdmin(user)
+    if (!user) return { data: null, error: { message: 'Please sign in first.' } }
+    try {
+      if (this.mode === 'insert' || this.mode === 'upsert') return await this.writeRows(user.uid)
+      const filters = [...this.filters]
+      if (!admin) {
+        if (this.table === 'members') {
+          if (!user.phoneNumber) return { data: null, error: { message: 'Member access requires a verified phone number.' } }
+          if (!filters.some((f) => f.field === 'mobile')) filters.push({ field: 'mobile', op: '==', value: user.phoneNumber })
+        } else if (['monthly_savings', 'annual_fees', 'share_registry', 'qard_hasan_loans', 'messages'].includes(this.table)) {
+          const memberId = await ownMemberId()
+          if (!memberId) return { data: null, error: { message: 'This phone number is not linked to a member.' } }
+          if (!filters.some((f) => f.field === 'member_id')) filters.push({ field: 'member_id', op: '==', value: memberId })
+        } else if (this.table !== 'profiles' && this.table !== 'notifications') return { data: null, error: { message: 'This information is only available to the administrator.' } }
+        if (this.table === 'notifications' && !filters.some((f) => f.field === 'visible_to_members')) filters.push({ field: 'visible_to_members', op: '==', value: true })
+      }
+      const constraints: QueryConstraint[] = filters.map((filter) => where(filter.field, filter.op as any, filter.value))
+      const snapshot = await getDocs(query(collection(db, this.table), ...constraints))
+      let rows = snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))
+      for (const filter of filters) {
+        if (filter.op === '==') rows = rows.filter((row) => (row as any)[filter.field] === filter.value)
+        if (filter.op === '>=') rows = rows.filter((row) => String((row as any)[filter.field] ?? '') >= String(filter.value ?? ''))
+        if (filter.op === '<=') rows = rows.filter((row) => String((row as any)[filter.field] ?? '') <= String(filter.value ?? ''))
+      }
+      if (this.search) {
+        const term = this.search.match(/\.ilike\.%(.+?)%/i)?.[1]?.toLowerCase()
+        const keys = [...this.search.matchAll(/([a-z_]+)\.ilike\./gi)].map((match) => match[1])
+        if (term && keys.length) rows = rows.filter((row) => keys.some((key) => String((row as any)[key] ?? '').toLowerCase().includes(term)))
+      }
+      if (this.sortField) rows.sort((a, b) => {
+        const left = (a as any)[this.sortField!], right = (b as any)[this.sortField!]
+        const compared = String(left ?? '').localeCompare(String(right ?? ''), undefined, { numeric: true })
+        return this.sortAscending ? compared : -compared
+      })
+      const count = this.countRequested ? rows.length : undefined
+      const page = rows.slice(this.offset, this.rowLimit === null ? undefined : this.offset + this.rowLimit)
+      const data = this.head ? null : page.map((row) => this.project(row))
+      if (this.mode === 'update' || this.mode === 'delete') {
+        if (!admin) return { data: null, error: { message: 'Only the super administrator can change records.' } }
+        const batch = writeBatch(db)
+        for (const row of page) {
+          const reference = doc(db, this.table, String((row as any).id))
+          if (this.mode === 'delete') batch.delete(reference)
+          else batch.update(reference, { ...this.values as object, updated_at: now() } as any)
+        }
+        await batch.commit()
+      }
+      return { data, error: null, count }
+    } catch (error) {
+      const failure = error as { message?: string; code?: string }
+      return { data: null, error: { message: failure.message ?? 'Firestore request failed.', code: failure.code } }
+    }
+  }
+
+  private project(row: Record<string, unknown>) {
+    if (this.selected === '*') return row
+    const keys = this.selected.split(',').map((key) => key.trim()).filter(Boolean)
+    return Object.fromEntries(['id', ...keys].filter((key) => key in row).map((key) => [key, row[key]]))
+  }
+
+  private async writeRows(userId: string): Promise<Result> {
+    if (!db || !isAdmin()) return { data: null, error: { message: 'Only the verified super administrator can add records.' } }
+    try {
+      const inputs = Array.isArray(this.values) ? this.values : [this.values]
+      const saved: Record<string, unknown>[] = []
+      for (const input of inputs) {
+        const id = typeof input.id === 'string' ? input.id : crypto.randomUUID()
+        const data: Record<string, unknown> = { ...input, id, created_at: input.created_at ?? now(), updated_at: now() }
+        if (['monthly_savings', 'annual_fees', 'share_registry'].includes(this.table) && data.member_id === undefined) data.member_id = null
+        if (this.table === 'members' && typeof data.mobile === 'string') {
+          data.mobile = normalizedPhone(data.mobile)
+          if (!data.mobile) throw new Error('সদস্যের ফোন নম্বর দিতে হবে।')
+          const existing = await getDocs(query(collection(db!, 'members'), where('mobile', '==', data.mobile)))
+          if (existing.docs.some((entry) => entry.id !== id)) throw new Error('এই ফোন নম্বর অন্য সদস্যের সাথে যুক্ত আছে।')
+          if (!data.member_id) data.member_id = `SWT-${String((await getDocs(collection(db!, 'members'))).size + 1).padStart(3, '0')}`
+        }
+        if (this.table === 'share_registry' && !data.share_number) data.share_number = `100/${String((await getDocs(collection(db!, 'share_registry'))).size + 1).padStart(2, '0')}`
+        if (this.table === 'messages') { data.created_by = userId; data.created_at = now() }
+        if (this.mode === 'upsert') {
+          const key = String(data[this.upsertKey] ?? id)
+          await setDoc(doc(db!, this.table, key), data, { merge: true })
+          data.id = key
+        } else await setDoc(doc(db!, this.table, id), data)
+        if (this.table === 'monthly_savings' || this.table === 'annual_fees') await this.postCollectionIncome(data, userId)
+        if (this.table === 'share_registry' && data.payment_status === 'paid') await this.postPaidShare(data, userId)
+        saved.push(data)
+      }
+      return { data: this.returning ? saved : null, error: null }
+    } catch (error) {
+      const failure = error as { message?: string; code?: string }
+      return { data: null, error: { message: failure.message ?? 'Firestore write failed.', code: failure.code } }
+    }
+  }
+
+  private async postCollectionIncome(row: Record<string, unknown>, userId: string) {
+    if (!db) return
+    const id = crypto.randomUUID(), category = this.table === 'monthly_savings' ? 'Monthly Savings' : 'Annual Fees'
+    const amount = Number(row.amount)
+    const transaction = { id, transaction_number: `SWT-COL-${row.id}`, transaction_date: row.payment_date, transaction_type: 'income', category, member_id: row.member_id, amount, description: `${category} collection`, reference_number: row.receipt_number, payment_method: row.payment_method ?? null, created_by: userId, created_at: now() }
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'financial_transactions', id), transaction)
+    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: 'CASH', debit: amount, credit: 0, created_at: now() })
+    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: `INCOME:${category}`, debit: 0, credit: amount, created_at: now() })
+    await batch.commit()
+  }
+
+  private async postPaidShare(row: Record<string, unknown>, userId: string) {
+    if (!db) return
+    const id = crypto.randomUUID(), amount = Number(row.share_value), category = 'Share Capital'
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'financial_transactions', id), { id, transaction_number: `SWT-SHR-${row.id}`, transaction_date: row.issue_date, transaction_type: 'income', category, member_id: row.member_id, amount, description: 'Paid share issued', reference_number: row.share_number, created_by: userId, created_at: now() })
+    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: 'CASH', debit: amount, credit: 0, created_at: now() })
+    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: 'EQUITY:Share Capital', debit: 0, credit: amount, created_at: now() })
+    await batch.commit()
+  }
+}
+
+async function rpc(name: string, args: Record<string, any>): Promise<Result> {
+  if (!db || !isAdmin()) return { data: null, error: { message: 'Only the verified super administrator can perform this action.' } }
+  try {
+    if (name === 'post_financial_transaction') {
+      const user = auth!.currentUser!, payload = args.payload as Record<string, any>
+      const amount = Number(payload.amount)
+      if (!(amount > 0)) throw new Error('amount must be positive')
+      const id = crypto.randomUUID(), type = String(payload.transaction_type), category = String(payload.category)
+      const transaction = { ...payload, id, amount, created_by: user.uid, created_at: now() }
+      const batch = writeBatch(db)
+      batch.set(doc(db, 'financial_transactions', id), transaction)
+      const lines = type === 'income'
+        ? [{ account_code: 'CASH', debit: amount, credit: 0 }, { account_code: `INCOME:${category}`, debit: 0, credit: amount }]
+        : [{ account_code: `${type === 'fund' ? 'FUND' : 'EXPENSE'}:${category}`, debit: amount, credit: 0 }, { account_code: 'CASH', debit: 0, credit: amount }]
+      for (const line of lines) batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, ...line, created_at: now() })
+      await batch.commit()
+      return { data: transaction, error: null }
+    }
+    if (name === 'delete_member_and_anonymize') {
+      const memberId = String(args.target_member_id), memberRef = doc(db, 'members', memberId), member = await getDoc(memberRef)
+      if (!member.exists()) throw new Error('member not found')
+      const collections = ['monthly_savings', 'annual_fees', 'share_registry', 'share_transfers', 'qard_hasan_loans', 'financial_transactions']
+      const batches: ReturnType<typeof writeBatch>[] = [writeBatch(db)]
+      let batchIndex = 0, operationCount = 0
+      const write = (ref: ReturnType<typeof doc>, patch: Record<string, unknown>) => {
+        if (operationCount >= 450) { batches.push(writeBatch(db!)); batchIndex++ ; operationCount = 0 }
+        batches[batchIndex].update(ref, patch as any); operationCount++
+      }
+      for (const table of collections) {
+        const field = table === 'share_transfers' ? ['from_member_id', 'to_member_id'] : ['member_id']
+        const snapshots = await Promise.all(field.map((key) => getDocs(query(collection(db!, table), where(key, '==', memberId)))))
+        const unique = new Map(snapshots.flatMap((result) => result.docs).map((entry) => [entry.id, entry]))
+        for (const entry of unique.values()) {
+          const row = entry.data(), patch: Record<string, unknown> = {}
+          if (table === 'share_transfers') { if (row.from_member_id === memberId) patch.from_member_id = null; if (row.to_member_id === memberId) patch.to_member_id = null; patch.notes = null }
+          else { patch.member_id = null; for (const key of ['notes', 'reference_number', 'payment_method']) if (key in row) patch[key] = null }
+          if (table === 'financial_transactions') patch.description = 'সদস্য পরিচয় মুছে ফেলা হয়েছে'
+          write(doc(db!, table, entry.id), patch)
+        }
+      }
+      const linked = await getDocs(query(collection(db, 'profiles'), where('member_id', '==', memberId)))
+      for (const profile of linked.docs) { if (operationCount >= 450) { batches.push(writeBatch(db)); batchIndex++; operationCount = 0 } batches[batchIndex].delete(profile.ref); operationCount++ }
+      if (operationCount >= 450) { batches.push(writeBatch(db)); batchIndex++; operationCount = 0 }
+      batches[batchIndex].delete(memberRef)
+      await Promise.all(batches.map((batch) => batch.commit()))
+      return { data: null, error: null }
+    }
+    throw new Error(`Unsupported Firebase operation: ${name}`)
+  } catch (error) {
+    const failure = error as { message?: string; code?: string }
+    return { data: null, error: { message: failure.message ?? 'Firestore request failed.', code: failure.code } }
+  }
+}
+
+const authApi = {
+  async getSession() { return { data: { session: sessionFor(auth?.currentUser ?? null) }, error: null } },
+  onAuthStateChange(callback: (event: string, session: FirebaseSession | null) => void) {
+    let initial = true
+    const unsubscribe = onAuthStateChanged(auth!, async (user) => {
+      try { await syncProfile(user) } catch { /* Firestore rules report profile errors when the app checks the role. */ }
+      callback(initial ? 'INITIAL_SESSION' : user ? 'SIGNED_IN' : 'SIGNED_OUT', sessionFor(user))
+      initial = false
+    })
+    return { data: { subscription: { unsubscribe } } }
+  },
+  async signOut() { try { await signOut(auth!); memberIdCache = null; return { error: null } } catch (error) { return { error } } },
+  async signInWithPassword({ email, password }: { email: string; password: string }) {
+    if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) return { error: { message: 'Only the super administrator can use email and password.' } }
+    try { const result = await signInWithEmailAndPassword(auth!, email.trim().toLowerCase(), password); if (!result.user.emailVerified) { await signOut(auth!); return { error: { message: 'Verify the super administrator email first.' } } }; return { data: result, error: null } } catch (error) { return { error } }
+  },
+  async createAdminAccount(email: string, password: string) {
+    if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) return { error: { message: 'Only the designated super administrator can create an account.' } }
+    try { const result = await createUserWithEmailAndPassword(auth!, email.trim().toLowerCase(), password); await sendEmailVerification(result.user); await signOut(auth!); return { error: null } } catch (error) { return { error } }
+  },
+  async signInWithOAuth(_input?: unknown) { try { await signInWithPopup(auth!, new GoogleAuthProvider()); return { error: null } } catch (error) { return { error } } },
+  async sendPhoneCode(phone: string) {
+    try {
+      if (!auth || !db) throw new Error('Firebase is not configured.')
+      const normalized = normalizedPhone(phone)
+      const matched = await getDocs(query(collection(db, 'members'), where('mobile', '==', normalized)))
+      if (matched.empty) throw new Error('এই ফোন নম্বরটি কোনো সক্রিয় সদস্যের সাথে মেলেনি। প্রশাসকের সাথে যোগাযোগ করুন।')
+      phoneVerifier?.clear()
+      phoneVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'normal' })
+      phoneConfirmation = await signInWithPhoneNumber(auth, normalized, phoneVerifier)
+      return { error: null }
+    } catch (error) { phoneVerifier?.clear(); phoneVerifier = null; const failure = error as { message?: string }; return { error: { message: failure.message ?? 'SMS যাচাইকরণ কোড পাঠানো যায়নি।' } } }
+  },
+  async verifyPhoneCode(code: string) {
+    try {
+      if (!phoneConfirmation) throw new Error('আগে ফোনে যাচাইকরণ কোড পাঠান।')
+      const result = await phoneConfirmation.confirm(code.trim())
+      await syncProfile(result.user)
+      phoneConfirmation = null
+      phoneVerifier?.clear(); phoneVerifier = null
+      if (!memberIdCache) { await signOut(auth!); throw new Error('এই ফোন নম্বরটি কোনো সদস্যের সাথে যুক্ত নয়।') }
+      return { error: null }
+    } catch (error) { const failure = error as { message?: string }; return { error: { message: failure.message ?? 'যাচাইকরণ কোড সঠিক নয়।' } } }
+  },
+  async signInWithOtp(_input?: unknown) { return { error: { message: 'Email sign-in has been replaced with member phone verification.' } } },
+  async resetPasswordForEmail(email: string, _options?: unknown) { try { await sendPasswordResetEmail(auth!, email.trim().toLowerCase()); return { error: null } } catch (error) { return { error } } },
+  async updateUser({ password }: { password: string }) { try { await updatePassword(auth!.currentUser!, password); return { error: null } } catch (error) { return { error } } },
+  async getUser() { const user = auth?.currentUser; return { data: { user: user ? { id: user.uid, email: user.email } : null }, error: null } },
+}
+
+export const firebaseDb = firebaseConfigured ? {
+  auth: authApi,
+  from: (table: string) => new QueryBuilder(table),
+  rpc,
+} : null

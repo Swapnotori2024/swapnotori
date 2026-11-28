@@ -2,15 +2,16 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, BriefcaseBusiness, ChartNoAxesCombined, ChevronDown, CircleHelp, Download, FileChartColumn, HandCoins, HeartHandshake, LayoutDashboard, LogOut, Menu, Plus, Settings, ShieldCheck, Users, WalletCards, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import type { Session } from '@supabase/supabase-js'
+import type { FirebaseSession } from './lib/firebase'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { supabase, supabaseConfigured } from './lib/supabase'
+import { firebaseDb, firebaseConfigured } from './lib/firebase'
 
 type TableKey = 'members' | 'monthly_savings' | 'annual_fees' | 'financial_transactions' | 'investments' | 'qard_hasan_loans'
 type Metric = { label: string; amount?: number; count?: number; icon: LucideIcon; tone: string; currency?: boolean }
-const navigation: { label: string; icon: LucideIcon; section?: string; page: TableKey | 'dashboard' | 'reports' | 'funds' | 'constitution' | 'settings' }[] = [
+const navigation: { label: string; icon: LucideIcon; section?: string; page: TableKey | 'dashboard' | 'reports' | 'funds' | 'constitution' | 'settings' | 'messages' }[] = [
   { label: 'ড্যাশবোর্ড', icon: LayoutDashboard, page: 'dashboard' },
   { label: 'সদস্য ব্যবস্থাপনা', icon: Users, page: 'members', section: 'প্রতিষ্ঠান' },
+  { label: 'সদস্য বার্তা', icon: Bell, page: 'messages' },
   { label: 'মাসিক সঞ্চয়', icon: WalletCards, page: 'monthly_savings' },
   { label: 'বার্ষিক ফি', icon: FileChartColumn, page: 'annual_fees' },
   { label: 'আয়–ব্যয়', icon: Activity, page: 'financial_transactions', section: 'হিসাব' },
@@ -23,12 +24,12 @@ const navigation: { label: string; icon: LucideIcon; section?: string; page: Tab
 ]
 const fmt = (value: number) => `৳${new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 0 }).format(value)}`
 const logoUrl = `${import.meta.env.BASE_URL}icon.jpg`
-const authRedirectUrl = 'https://almuafydesign.github.io/swapnotori/'
+const authRedirectUrl = 'https://swapnotori2024.github.io/swapnotori/'
 const SUPER_ADMIN_EMAIL = 'swapnotoriapp@gmail.com'
 const dateBn = new Intl.DateTimeFormat('bn-BD', { dateStyle: 'long', timeZone: 'Asia/Dhaka' }).format(new Date())
 const monthName = (n: number) => new Intl.DateTimeFormat('bn-BD', { month: 'short', timeZone: 'Asia/Dhaka' }).format(new Date(2026, n - 1, 1))
 const prettyDate = (date: string) => new Intl.DateTimeFormat('bn-BD', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Dhaka' }).format(new Date(`${date.slice(0, 10)}T00:00:00+06:00`))
-async function fetchAllRows<T>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+async function fetchAllRows<T = Record<string, any>>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
   const rows: T[] = []
   for (let from = 0; ; from += 1000) {
     const result = await fetchPage(from, from + 999)
@@ -64,7 +65,7 @@ type ChartPoint = { month: number; name: string; savings: number; fees: number }
 type RecentTransaction = { transaction_number: string; transaction_date: string; category: string; amount: number; transaction_type: string }
 
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<FirebaseSession | null>(null)
   const [role, setRole] = useState<string | null>(null)
   const [page, setPage] = useState<(typeof navigation)[number]['page']>('dashboard')
   const [metrics, setMetrics] = useState<Metric[]>([])
@@ -74,6 +75,8 @@ export default function App() {
   const [error, setError] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [email, setEmail] = useState('')
+  const [memberPhone, setMemberPhone] = useState('')
+  const [phoneCode, setPhoneCode] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
@@ -82,8 +85,8 @@ export default function App() {
   const [installed, setInstalled] = useState(false)
 
   useEffect(() => {
-    if (!supabase) return
-    const client = supabase
+    if (!firebaseDb) return
+    const client = firebaseDb
     void client.auth.getSession().then(({ data }) => setSession(data.session))
     const { data } = client.auth.onAuthStateChange((event, next) => {
       if (event === 'SIGNED_IN' && next?.user.app_metadata.provider === 'google') {
@@ -122,15 +125,32 @@ export default function App() {
 
   const installApp = async () => { if (!installPrompt) return; await installPrompt.prompt(); const choice = await installPrompt.userChoice; if (choice.outcome === 'accepted') setInstalled(true); setInstallPrompt(null) }
 
+  const sendMemberCode = async () => {
+    if (!firebaseDb || !memberPhone.trim()) { setError('সদস্যের ফোন নম্বর লিখুন।'); return }
+    setBusy(true); setError(''); setNotice('')
+    const result = await firebaseDb.auth.sendPhoneCode(memberPhone.trim())
+    if (result.error) setError(result.error.message.includes('billing-not-enabled') || result.error.message.includes('billing') ? 'Firebase Phone Auth চালু করতে Blaze billing প্রয়োজন। SMS পাঠাতে চার্জ লাগতে পারে।' : result.error.message.includes('too-many-requests') ? 'অনেকবার চেষ্টা হয়েছে। পরে আবার চেষ্টা করুন।' : result.error.message)
+    else setNotice('SMS-এ যাচাইকরণ কোড পাঠানো হয়েছে।')
+    setBusy(false)
+  }
+
+  const verifyMemberCode = async () => {
+    if (!firebaseDb || !phoneCode.trim()) { setError('SMS-এ পাওয়া যাচাইকরণ কোডটি লিখুন।'); return }
+    setBusy(true); setError('')
+    const result = await firebaseDb.auth.verifyPhoneCode(phoneCode.trim())
+    if (result.error) setError(result.error.message)
+    setBusy(false)
+  }
+
   useEffect(() => {
-    if (!session || !supabase) { setRole(null); return }
+    if (!session || !firebaseDb) { setRole(null); return }
     let alive = true
-    void supabase.from('profiles').select('role').eq('id', session.user.id).single().then(({ data, error: e }) => {
+    void firebaseDb.from('profiles').select('role').eq('id', session.user.id).single().then(({ data, error: e }) => {
       if (!alive) return
       if (data?.role === 'super_admin' && session.user.email?.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) {
         setRole(null)
         setError('এই Gmail সুপার অ্যাডমিন হিসেবে অনুমোদিত নয়।')
-        void supabase?.auth.signOut()
+        void firebaseDb?.auth.signOut()
         return
       }
       setRole(data?.role ?? null)
@@ -144,18 +164,18 @@ export default function App() {
   }, [role, page])
 
   useEffect(() => {
-    if (!session || role !== 'super_admin' || !supabase) { setMetrics([]); return }
+    if (!session || role !== 'super_admin' || !firebaseDb) { setMetrics([]); return }
     let alive = true
     const load = async () => {
       setLoading(true); setError('')
       const [members, savings, fees, tx, investments, loans, activity] = await Promise.all([
-        supabase!.from('members').select('id,status', { count: 'exact', head: true }),
-        fetchAllRows((from,to) => supabase!.from('monthly_savings').select('amount,collection_month,collection_year').range(from,to)),
-        fetchAllRows((from,to) => supabase!.from('annual_fees').select('amount,payment_date').range(from,to)),
-        fetchAllRows((from,to) => supabase!.from('financial_transactions').select('amount,transaction_type').range(from,to)),
-        fetchAllRows((from,to) => supabase!.from('investments').select('current_value').range(from,to)),
-        fetchAllRows((from,to) => supabase!.from('qard_hasan_loans').select('outstanding_amount').range(from,to)),
-        supabase!.from('financial_transactions').select('transaction_number,transaction_date,category,amount,transaction_type').order('transaction_date', { ascending: false }).limit(5),
+        firebaseDb!.from('members').select('id,status', { count: 'exact', head: true }),
+        fetchAllRows((from,to) => firebaseDb!.from('monthly_savings').select('amount,collection_month,collection_year').range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('annual_fees').select('amount,payment_date').range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('financial_transactions').select('amount,transaction_type').range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('investments').select('current_value').range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('qard_hasan_loans').select('outstanding_amount').range(from,to)),
+        firebaseDb!.from('financial_transactions').select('transaction_number,transaction_date,category,amount,transaction_type').order('transaction_date', { ascending: false }).limit(5),
       ])
       const failed = [members, savings, fees, tx, investments, loans, activity].find((r) => r.error)
       if (alive && failed?.error) { setError('ডেটাবেস থেকে সব হিসাব আনা যায়নি। সংযোগ ঠিক হলে রিফ্রেশ করুন; অসম্পূর্ণ যোগফল দেখানো হচ্ছে না।'); setMetrics([]); setChart([]); setRecent([]); setLoading(false); return }
@@ -167,7 +187,7 @@ export default function App() {
       })
       const income = tx.data?.filter((row) => row.transaction_type === 'income').reduce((a, row) => a + Number(row.amount), 0) ?? 0
       const expense = tx.data?.filter((row) => row.transaction_type === 'expense').reduce((a, row) => a + Number(row.amount), 0) ?? 0
-      if (alive) { setChart(points); setRecent(activity.data ?? []) }
+      if (alive) { setChart(points); setRecent((activity.data ?? []) as RecentTransaction[]) }
       if (alive) setMetrics([
         { label: 'মোট সদস্য', count: members.count ?? 0, icon: Users, tone: 'green' },
         { label: 'মাসিক সঞ্চয়', amount: sum(savings.data, 'amount'), icon: WalletCards, tone: 'blue', currency: true },
@@ -184,50 +204,36 @@ export default function App() {
   }, [session, role])
 
   const signIn = async (event: FormEvent) => {
-    event.preventDefault(); if (!supabase) return
+    event.preventDefault(); if (!firebaseDb) return
     if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) { setError('সদস্যরা অনুমোদিত Gmail দিয়ে Google sign-in করবেন।'); return }
     setBusy(true); setError('')
-    const { error: e } = await supabase.auth.signInWithPassword({ email, password })
+    const { error: e } = await firebaseDb.auth.signInWithPassword({ email, password })
     if (e) setError('লগইন হয়নি। ইমেইল ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন।')
     setBusy(false)
   }
 
-  const signInWithGoogle = async () => {
-    if (!supabase) return
-    const requestedEmail = email.trim().toLowerCase()
-    if (!requestedEmail) { setError('আগে সদস্যের অনুমোদিত Gmail লিখুন।'); return }
-    if (requestedEmail === SUPER_ADMIN_EMAIL) { setError('সুপার অ্যাডমিন আগের Gmail ও password দিয়ে লগইন করবেন।'); return }
-    setBusy(true); setError(''); setNotice('')
-    sessionStorage.setItem('swapnotori_google_login_email', requestedEmail)
-    const { error: oauthError } = await supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: authRedirectUrl, queryParams: { prompt: 'select_account' } },
-    })
-    if (oauthError) { sessionStorage.removeItem('swapnotori_google_login_email'); setError('Google দিয়ে লগইন চালু হয়নি। Supabase-এ Google sign-in সেটআপ যাচাই করুন।'); setBusy(false) }
-  }
-
   const sendPasswordReset = async () => {
-    if (!supabase || !email.trim()) { setError('আগে Gmail ঠিকানা লিখুন।'); return }
+    if (!firebaseDb || !email.trim()) { setError('আগে Gmail ঠিকানা লিখুন।'); return }
     if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) { setError('সদস্যরা Google দিয়ে লগইন করবেন।'); return }
     setBusy(true); setError(''); setNotice('')
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: authRedirectUrl })
+    const { error: resetError } = await firebaseDb.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: authRedirectUrl })
     if (resetError) setError('পাসওয়ার্ড সেট করার লিংক পাঠানো যায়নি। Gmail ঠিকানা যাচাই করে আবার চেষ্টা করুন।')
     else setNotice('যদি এই অনুমোদিত Gmail-এর account থাকে, password সেট করার লিংক ইমেইলে পাঠানো হয়েছে।')
     setBusy(false)
   }
 
   const saveRecoveredPassword = async (newPassword: string) => {
-    if (!supabase) return false
-    const { error: updateError } = await supabase.auth.updateUser({ password: newPassword })
+    if (!firebaseDb) return false
+    const { error: updateError } = await firebaseDb.auth.updateUser({ password: newPassword })
     if (updateError) { setError('নতুন password সেট হয়নি। লিংকটি মেয়াদোত্তীর্ণ হলে নতুন reset link নিন।'); return false }
     setPasswordRecovery(false); setError(''); setNotice('সুপার অ্যাডমিনের নতুন password সেট হয়েছে। এখন এই Gmail ও password দিয়ে প্রবেশ করুন।')
     return true
   }
 
-  if (!supabaseConfigured) return <SetupNotice />
+  if (!firebaseConfigured) return <SetupNotice />
   if (passwordRecovery && session) return <PasswordRecovery onSave={saveRecoveredPassword} error={error} busy={busy} />
-  if (!session) return <Login email={email} password={password} busy={busy} error={error} notice={notice} onGoogle={() => void signInWithGoogle()} onEmail={setEmail} onPassword={setPassword} onSubmit={signIn} onForgotPassword={() => void sendPasswordReset()} onClearMessages={() => { setError(""); setNotice("") }} logo={logoUrl} installPrompt={installPrompt ? installApp : undefined} installed={installed} />
-  if (!role) return <div className="center-message"><img src={logoUrl} alt="স্বপ্নতরী" /><p>{error || 'আপনার অ্যাকাউন্ট যাচাই হচ্ছে…'}</p><button className="text-button" onClick={() => void supabase?.auth.signOut()}>লগআউট</button></div>
+  if (!session) return <Login email={email} phone={memberPhone} code={phoneCode} password={password} busy={busy} error={error} notice={notice} onPhone={setMemberPhone} onCode={setPhoneCode} onSendCode={() => void sendMemberCode()} onVerifyCode={() => void verifyMemberCode()} onEmail={setEmail} onPassword={setPassword} onSubmit={signIn} onForgotPassword={() => void sendPasswordReset()} onClearMessages={() => { setError(""); setNotice("") }} logo={logoUrl} installPrompt={installPrompt ? installApp : undefined} installed={installed} />
+  if (!role) return <div className="center-message"><img src={logoUrl} alt="স্বপ্নতরী" /><p>{error || 'আপনার অ্যাকাউন্ট যাচাই হচ্ছে…'}</p><button className="text-button" onClick={() => void firebaseDb?.auth.signOut()}>লগআউট</button></div>
 
   const selected = navigation.find((item) => item.page === page)
   const metricsToShow = role === 'super_admin' ? metrics : []
@@ -235,8 +241,8 @@ export default function App() {
     <aside className={`sidebar ${menuOpen ? 'sidebar-open' : ''}`}>
       <div className="brand"><img src={logoUrl} alt="স্বপ্নতরী লোগো" /><div><strong>স্বপ্নতরী</strong><span>লক্ষ্য সুদূরপ্রসারী</span></div><button className="close-menu" onClick={() => setMenuOpen(false)} aria-label="মেনু বন্ধ"><X size={19} /></button></div>
       <div className="workspace-label">প্রধান মেনু</div>
-      <nav>{navigation.filter((item) => role === 'super_admin' || ['dashboard', 'constitution'].includes(item.page)).map((item) => <div key={item.page}>{item.section && <div className="workspace-label nav-section">{item.section}</div>}<button className={`nav-item nav-${item.page} ${page === item.page ? 'active' : ''}`} onClick={() => { setPage(item.page); setMenuOpen(false) }}><item.icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{page === item.page && <span className="active-dot" />}</button></div>)}</nav>
-      <div className="sidebar-bottom"><div className="trust-card"><div className="trust-icon"><ShieldCheck size={17} /></div><div><b>নিরাপদ ও সুরক্ষিত</b><span>আপনার তথ্য সুরক্ষিত আছে</span></div></div><button className="nav-item" onClick={() => void supabase?.auth.signOut()}><LogOut size={18} /><span>লগআউট</span></button><small>স্বপ্নতরী · ২০২৬</small></div>
+      <nav>{navigation.filter((item) => role === 'super_admin' || ['dashboard', 'constitution', 'messages'].includes(item.page)).map((item) => <div key={item.page}>{item.section && <div className="workspace-label nav-section">{item.section}</div>}<button className={`nav-item nav-${item.page} ${page === item.page ? 'active' : ''}`} onClick={() => { setPage(item.page); setMenuOpen(false) }}><item.icon size={18} strokeWidth={1.8} /><span>{item.label}</span>{page === item.page && <span className="active-dot" />}</button></div>)}</nav>
+      <div className="sidebar-bottom"><div className="trust-card"><div className="trust-icon"><ShieldCheck size={17} /></div><div><b>নিরাপদ ও সুরক্ষিত</b><span>আপনার তথ্য সুরক্ষিত আছে</span></div></div><button className="nav-item" onClick={() => void firebaseDb?.auth.signOut()}><LogOut size={18} /><span>লগআউট</span></button><small>স্বপ্নতরী · ২০২৬</small></div>
     </aside>
     {menuOpen && <button className="scrim" aria-label="মেনু বন্ধ" onClick={() => setMenuOpen(false)} />}
     <main className="main-content">
@@ -245,7 +251,7 @@ export default function App() {
         {installPrompt && <div className="install-banner"><div><b>ফোনে স্বপ্নতরী ইনস্টল করুন</b><span>হোম স্ক্রিনে অ্যাপ আইকনসহ ব্যবহার করুন</span></div><button className="secondary-button" onClick={() => void installApp()}><Download size={16} /> ইনস্টল</button></div>}
         {page === 'dashboard' ? <><div className="welcome-row"><div><div className="eyebrow">আসসালামু আলাইকুম</div><h1>{role === 'super_admin' ? 'প্রতিষ্ঠানের সারসংক্ষেপ' : 'আপনার ব্যক্তিগত হিসাব'}</h1><p>স্বপ্নতরীর আর্থিক কার্যক্রমের এক নজরে চিত্র।</p></div>{role === 'super_admin' && <button className="primary-button" onClick={() => setPage('members')}><Plus size={17} /> নতুন সদস্য</button>}</div>
           {error && <div className="notice error-notice">{error}</div>}
-          {role === 'super_admin' ? <><div className="section-heading"><div><h2>আর্থিক সারসংক্ষেপ</h2><p>Supabase ডেটাবেসের বর্তমান হিসাব</p></div><span className="period-button">সব সময়</span></div><div className="metrics-grid">{metricsToShow.map((metric) => <article className="metric-card" key={metric.label}><div className={`metric-icon ${metric.tone}`}><metric.icon size={19} /></div><span className="metric-label">{metric.label}</span><strong>{loading ? '…' : metric.currency ? fmt(metric.amount ?? 0) : new Intl.NumberFormat('bn-BD').format(metric.count ?? 0)}</strong><span className="metric-foot">বাস্তব ডেটাবেস হিসাব</span></article>)}</div>
+          {role === 'super_admin' ? <><div className="section-heading"><div><h2>আর্থিক সারসংক্ষেপ</h2><p>Firebase ডেটাবেসের বর্তমান হিসাব</p></div><span className="period-button">সব সময়</span></div><div className="metrics-grid">{metricsToShow.map((metric) => <article className="metric-card" key={metric.label}><div className={`metric-icon ${metric.tone}`}><metric.icon size={19} /></div><span className="metric-label">{metric.label}</span><strong>{loading ? '…' : metric.currency ? fmt(metric.amount ?? 0) : new Intl.NumberFormat('bn-BD').format(metric.count ?? 0)}</strong><span className="metric-foot">বাস্তব ডেটাবেস হিসাব</span></article>)}</div>
             <div className="lower-grid"><section className="panel chart-panel"><div className="panel-head"><div><h2>সংগ্রহের চিত্র</h2><p>চলতি বছরে মাসভিত্তিক সঞ্চয় ও ফি</p></div><span className="small-select">{new Intl.NumberFormat('bn-BD').format(new Date().getFullYear())}</span></div>{chart.some((point) => point.savings || point.fees) ? <div className="chart-wrap"><ResponsiveContainer width="100%" height="100%"><BarChart data={chart} margin={{ top: 12, right: 8, left: -22, bottom: 0 }}><CartesianGrid stroke="#edf1ee" vertical={false} /><XAxis dataKey="name" tick={{ fontSize: 10, fill: '#89978f' }} axisLine={false} tickLine={false} /><YAxis tick={{ fontSize: 9, fill: '#99a49e' }} axisLine={false} tickLine={false} tickFormatter={(n: number) => n > 999 ? `${Math.round(n / 1000)}k` : `${n}`} /><Tooltip formatter={(v) => fmt(Number(v))} contentStyle={{ fontFamily: 'inherit', borderColor: '#e7eee9', borderRadius: 8, fontSize: 11 }} /><Bar dataKey="savings" name="মাসিক সঞ্চয়" fill="#23816b" radius={[4,4,0,0]} maxBarSize={19} /><Bar dataKey="fees" name="বার্ষিক ফি" fill="#d7b46a" radius={[4,4,0,0]} maxBarSize={19} /></BarChart></ResponsiveContainer></div> : <div className="empty-chart"><div className="chart-mark"><ChartNoAxesCombined size={25} /></div><b>{loading ? 'হিসাব লোড হচ্ছে…' : 'এখনো কোনো সংগ্রহের তথ্য নেই'}</b><span>বাস্তব সংগ্রহের তথ্য যোগ হলে এখানে চিত্র দেখা যাবে।</span></div>}</section>
               <section className="panel activity-panel"><div className="panel-head"><div><h2>সাম্প্রতিক কার্যক্রম</h2><p>সর্বশেষ আর্থিক লেনদেন</p></div><button className="link-button" onClick={() => setPage('financial_transactions')}>সব দেখুন</button></div>{recent.length ? <div className="recent-list">{recent.map((item) => <div className="recent-row" key={item.transaction_number}><div className={`recent-icon ${item.transaction_type === 'income' ? 'income' : 'expense'}`}>{item.transaction_type === 'income' ? <ArrowDownLeft size={15} /> : <ArrowUpRight size={15} />}</div><div className="recent-label"><b>{item.category}</b><span>{prettyDate(item.transaction_date)}</span></div><strong className={item.transaction_type === 'income' ? 'positive' : 'negative'}>{item.transaction_type === 'income' ? '+' : '−'}{fmt(Number(item.amount))}</strong></div>)}</div> : <div className="empty-activity"><Activity size={20} /><span>{loading ? 'লোড হচ্ছে…' : 'এখনো কোনো কার্যক্রম নেই'}</span></div>}</section></div>
             <div className="integrity-note"><ShieldCheck size={18} /><span><b>হিসাবের নির্ভরযোগ্যতা</b> — এখানে কোনো নমুনা বা কল্পিত আর্থিক তথ্য দেখানো হয় না। নতুন তথ্য ডেটাবেসে যোগ হলে সারসংক্ষেপ আপডেট হবে।</span></div>
@@ -256,14 +262,13 @@ export default function App() {
   </div>
 }
 
-function SetupNotice() { return <div className="setup-screen"><div className="setup-card"><img src={logoUrl} alt="স্বপ্নতরী" /><div className="eyebrow">প্রকল্প প্রস্তুত</div><h1>স্বপ্নতরী</h1><p>Supabase সংযোগ স্থাপন না হওয়া পর্যন্ত নিরাপদ লগইন ও বাস্তব হিসাব চালু হবে না।</p><div className="setup-step"><b>১.</b><span>Supabase Project Settings থেকে Project URL ও publishable anon key নিন।</span></div><div className="setup-step"><b>২.</b><span>প্রকল্পের মূল ফোল্ডারে <code>.env</code> ফাইলে মান দুটি বসান।</span></div><div className="setup-step"><b>৩.</b><span><code>supabase/migrations</code>-এর SQL Supabase SQL Editor-এ চালান।</span></div><div className="setup-warning"><ShieldCheck size={17} /> service role key কখনো frontend বা GitHub-এ রাখবেন না।</div></div></div> }
-function Login({ email, password, busy, error, notice, onGoogle, onEmail, onPassword, onSubmit, onForgotPassword, onClearMessages, logo, installPrompt, installed }: { email: string; password: string; busy: boolean; error: string; notice: string; onGoogle: () => void; onEmail: (v: string) => void; onPassword: (v: string) => void; onSubmit: (e: FormEvent) => void; onForgotPassword: () => void; onClearMessages: () => void; logo: string; installPrompt?: () => void; installed: boolean }) {
+function SetupNotice() { return <div className="setup-screen"><div className="setup-card"><img src={logoUrl} alt="স্বপ্নতরী" /><div className="eyebrow">প্রকল্প প্রস্তুত</div><h1>স্বপ্নতরী</h1><p>Firebase সংযোগ স্থাপন না হওয়া পর্যন্ত নিরাপদ লগইন ও বাস্তব হিসাব চালু হবে না।</p><div className="setup-step"><b>১.</b><span>Firebase Project Settings থেকে Project URL ও Firebase Web App config নিন।</span></div><div className="setup-step"><b>২.</b><span>প্রকল্পের মূল ফোল্ডারে <code>.env</code> ফাইলে মান দুটি বসান।</span></div><div className="setup-step"><b>৩.</b><span><code>firebaseDb/migrations</code>-এর SQL Firebase SQL Editor-এ চালান।</span></div><div className="setup-warning"><ShieldCheck size={17} /> service-account key কখনো frontend বা GitHub-এ রাখবেন না।</div></div></div> }
+function Login({ email, phone, code, password, busy, error, notice, onPhone, onCode, onSendCode, onVerifyCode, onEmail, onPassword, onSubmit, onForgotPassword, onClearMessages, logo, installPrompt, installed }: { email: string; phone: string; code: string; password: string; busy: boolean; error: string; notice: string; onPhone: (v: string) => void; onCode: (v: string) => void; onSendCode: () => void; onVerifyCode: () => void; onEmail: (v: string) => void; onPassword: (v: string) => void; onSubmit: (e: FormEvent) => void; onForgotPassword: () => void; onClearMessages: () => void; logo: string; installPrompt?: () => void; installed: boolean }) {
   const [passwordMode, setPasswordMode] = useState(false)
   return <div className="login-screen"><div className="login-aside"><div className="login-brand"><img src={logo} alt="" /><span>স্বপ্নতরী</span></div><div className="login-quote"><span>লক্ষ্য সুদূরপ্রসারী</span><h1>আজকের সঞ্চয়,<br />আগামী দিনের পুঁজি।</h1><p>একসাথে গড়ি একটি সুশৃঙ্খল ও সমৃদ্ধ আগামী।</p></div><small>স্বপ্নতরী · শেয়ারভিত্তিক প্রতিষ্ঠান</small></div><div className="login-form-wrap"><form className="login-form login-form-compact" onSubmit={passwordMode ? onSubmit : (event) => event.preventDefault()}>
-    <div className="eyebrow">{passwordMode ? 'সুপার অ্যাডমিন' : 'সদস্য লগইন'}</div><h2>{passwordMode ? 'অ্যাডমিন প্রবেশ' : 'স্বাগতম'}</h2><p>{passwordMode ? 'নির্ধারিত অ্যাডমিন Gmail ও password ব্যবহার করুন।' : 'অনুমোদিত Gmail দিয়ে সহজে প্রবেশ করুন।'}</p>
+    <div className="eyebrow">{passwordMode ? 'সুপার অ্যাডমিন' : 'সদস্য লগইন'}</div><h2>{passwordMode ? 'অ্যাডমিন প্রবেশ' : 'স্বাগতম'}</h2><p>{passwordMode ? 'নির্ধারিত অ্যাডমিন Gmail ও password ব্যবহার করুন।' : 'অ্যাডমিনের কাছে নিবন্ধিত ফোন নম্বর দিয়ে প্রবেশ করুন।'}</p>
     {error && <div className="notice error-notice">{error}</div>}{notice && <div className="notice success-notice">{notice}</div>}
-    <label>{passwordMode ? 'সুপার অ্যাডমিন Gmail' : 'অনুমোদিত সদস্য Gmail'}<input type="email" required autoComplete="username" value={email} onChange={(e) => onEmail(e.target.value)} placeholder="name@example.com" /></label>
-    {passwordMode ? <><label>পাসওয়ার্ড<input type="password" required autoComplete="current-password" value={password} onChange={(e) => onPassword(e.target.value)} placeholder="আপনার পাসওয়ার্ড" /></label><button className="primary-button full-width" disabled={busy}>{busy ? 'অপেক্ষা করুন…' : 'পাসওয়ার্ড দিয়ে লগইন'}</button><button type="button" className="account-mode-button" onClick={onForgotPassword} disabled={busy}>পাসওয়ার্ড ভুলে গেছেন?</button><button type="button" className="account-mode-button" disabled={busy} onClick={() => { setPasswordMode(false); onPassword(""); onEmail(""); onClearMessages() }}>সদস্যের Google লগইনে ফিরুন</button></> : <><button type="button" className="google-signin-button" onClick={onGoogle} disabled={busy}><span className="google-signin-mark">G</span><span>{busy ? 'Google খুলছে…' : 'Google দিয়ে প্রবেশ করুন'}</span></button><div className="google-signin-hint">Google-এ একই অনুমোদিত Gmail বেছে নিন।</div><button type="button" className="account-mode-button admin-login-toggle" disabled={busy} onClick={() => { setPasswordMode(true); onEmail(SUPER_ADMIN_EMAIL); onPassword(""); onClearMessages() }}>সুপার অ্যাডমিন? password দিয়ে লগইন</button></>}
+    {passwordMode ? <><label>সুপার অ্যাডমিন Gmail<input type="email" required autoComplete="username" value={email} onChange={(e) => onEmail(e.target.value)} placeholder="swapnotoriapp@gmail.com" /></label><label>পাসওয়ার্ড<input type="password" required autoComplete="current-password" value={password} onChange={(e) => onPassword(e.target.value)} placeholder="আপনার পাসওয়ার্ড" /></label><button className="primary-button full-width" disabled={busy}>{busy ? 'অপেক্ষা করুন…' : 'পাসওয়ার্ড দিয়ে লগইন'}</button><button type="button" className="account-mode-button" onClick={onForgotPassword} disabled={busy}>পাসওয়ার্ড ভুলে গেছেন?</button><button type="button" className="account-mode-button" disabled={busy} onClick={() => { setPasswordMode(false); onPassword(""); onEmail(""); onClearMessages() }}>সদস্য লগইনে ফিরুন</button></> : <><label>সদস্যের ফোন নম্বর<input type="tel" required autoComplete="tel" value={phone} onChange={(e) => onPhone(e.target.value)} placeholder="01XXXXXXXXX অথবা +8801XXXXXXXXX" /></label><div id="recaptcha-container" /><button type="button" className="primary-button full-width" onClick={onSendCode} disabled={busy}>{busy ? 'কোড পাঠানো হচ্ছে…' : 'SMS কোড পাঠান'}</button><label>SMS যাচাইকরণ কোড<input inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => onCode(e.target.value)} placeholder="৬ অঙ্কের কোড" /></label><button type="button" className="secondary-button full-width" onClick={onVerifyCode} disabled={busy || !code.trim()}>{busy ? 'যাচাই হচ্ছে…' : 'কোড যাচাই করে প্রবেশ'}</button><button type="button" className="account-mode-button admin-login-toggle" disabled={busy} onClick={() => { setPasswordMode(true); onEmail(SUPER_ADMIN_EMAIL); onPassword(""); onClearMessages() }}>সুপার অ্যাডমিন? password দিয়ে লগইন</button></>}
     <span className="login-security"><ShieldCheck size={16} /> শুধু অনুমোদিত সদস্যের প্রবেশাধিকার</span>
     {installPrompt && <button type="button" className="install-login" onClick={installPrompt}><Download size={16} /> ফোনে অ্যাপ ইনস্টল করুন</button>}{installed && <span className="login-security">অ্যাপটি ফোনে ইনস্টল করা আছে</span>}
   </form></div></div>
@@ -280,15 +285,15 @@ function MemberNotice() {
   useEffect(() => {
     let alive = true
     const load = async () => {
-      if (!supabase) return
-      const { data: member, error: memberError } = await supabase.from('members').select('id,member_id,full_name,status').single()
+      if (!firebaseDb) return
+      const { data: member, error: memberError } = await firebaseDb.from('members').select('id,member_id,full_name,status').single()
       if (memberError || !member) { if (alive) setMessage(memberError?.code === 'PGRST116' ? 'আপনার লগইন অ্যাকাউন্টের সাথে সদস্য-পরিচিতি যুক্ত করা হয়নি।' : 'আপনার সদস্য-তথ্য আনা যায়নি।'); return }
       if (member.status !== 'active') { if (alive) setMessage('আপনার সদস্যপদ বর্তমানে সক্রিয় নয়। হিসাব দেখতে প্রশাসকের সাথে যোগাযোগ করুন।'); return }
       const [savings, fees, shares, loans] = await Promise.all([
-        fetchAllRows((from,to) => supabase!.from('monthly_savings').select('receipt_number,amount,collection_month,collection_year,payment_date').eq('member_id', member.id).order('payment_date', { ascending: false }).range(from,to)),
-        fetchAllRows((from,to) => supabase!.from('annual_fees').select('receipt_number,financial_year,amount,payment_date').eq('member_id', member.id).order('payment_date', { ascending: false }).range(from,to)),
-        fetchAllRows((from,to) => supabase!.from('share_registry').select('share_number,share_value,issue_date,payment_status,ownership_status').eq('member_id', member.id).order('issue_date', { ascending: false }).range(from,to)),
-        fetchAllRows((from,to) => supabase!.from('qard_hasan_loans').select('principal_amount,outstanding_amount,disbursement_date,status').eq('member_id', member.id).order('disbursement_date', { ascending: false }).range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('monthly_savings').select('receipt_number,amount,collection_month,collection_year,payment_date').eq('member_id', member.id).order('payment_date', { ascending: false }).range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('annual_fees').select('receipt_number,financial_year,amount,payment_date').eq('member_id', member.id).order('payment_date', { ascending: false }).range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('share_registry').select('share_number,share_value,issue_date,payment_status,ownership_status').eq('member_id', member.id).order('issue_date', { ascending: false }).range(from,to)),
+        fetchAllRows((from,to) => firebaseDb!.from('qard_hasan_loans').select('principal_amount,outstanding_amount,disbursement_date,status').eq('member_id', member.id).order('disbursement_date', { ascending: false }).range(from,to)),
       ])
       if (!alive) return
       const failed = [savings, fees, shares, loans].find((result) => result.error)
@@ -307,6 +312,36 @@ function MemberHistory({ title, rows, columns }: { title: string; rows: Record<s
   useEffect(() => setPageIndex(0), [rows])
   const visible = rows.slice(pageIndex * pageSize, pageIndex * pageSize + pageSize)
   return <section className="panel member-history"><h2>{title}<small>{new Intl.NumberFormat('bn-BD').format(rows.length)}টি</small></h2><div className="table-scroll"><table><thead><tr>{columns.map((column) => <th key={column.key}>{column.label}</th>)}</tr></thead><tbody>{visible.map((row, index) => <tr key={String(row.id ?? row.receipt_number ?? index)}>{columns.map((column) => <td key={column.key}>{column.key.endsWith('_date') || column.key === 'payment_date' || column.key === 'issue_date' || column.key === 'disbursement_date' ? displayValue('x_date', row[column.key]) : ['amount', 'share_value', 'principal_amount', 'outstanding_amount'].includes(column.key) ? fmt(Number(row[column.key] ?? 0)) : column.key === 'collection_month' ? monthName(Number(row[column.key])) : displayValue(column.key, row[column.key])}</td>)}</tr>)}</tbody></table>{!rows.length && <div className="table-empty">এখনো কোনো তথ্য নেই</div>}</div>{rows.length > pageSize && <div className="mini-pagination"><button disabled={pageIndex === 0} onClick={() => setPageIndex((n) => n - 1)}>আগে</button><span>{pageIndex + 1}/{Math.ceil(rows.length / pageSize)}</span><button disabled={(pageIndex + 1) * pageSize >= rows.length} onClick={() => setPageIndex((n) => n + 1)}>পরে</button></div>}</section>
+}
+
+function MessagesModule({ role, userId }: { role: string; userId: string }) {
+  const [members, setMembers] = useState<{ id: string; member_id: string; full_name: string }[]>([])
+  const [messages, setMessages] = useState<Record<string, unknown>[]>([])
+  const [memberId, setMemberId] = useState('')
+  const [title, setTitle] = useState('')
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const load = async () => {
+    if (!firebaseDb) return
+    const [people, inbox] = await Promise.all([
+      role === 'super_admin' ? fetchAllRows((from, to) => firebaseDb!.from('members').select('id,member_id,full_name').order('member_number').range(from, to)) : Promise.resolve({ data: [], error: null }),
+      fetchAllRows((from, to) => firebaseDb!.from('messages').select('*').order('created_at', { ascending: false }).range(from, to)),
+    ])
+    if (people.error || inbox.error) { setError('বার্তা আনা যায়নি। Firebase-এর Firestore access rules যাচাই করুন.'); return }
+    setMembers((people.data ?? []) as { id: string; member_id: string; full_name: string }[])
+    setMessages((inbox.data ?? []) as Record<string, unknown>[])
+  }
+  useEffect(() => { void load() }, [role])
+  const send = async (event: FormEvent) => {
+    event.preventDefault(); if (!firebaseDb || !memberId || !title.trim() || !body.trim()) return
+    setBusy(true); setError('')
+    const result = await firebaseDb.from('messages').insert({ member_id: memberId, title: title.trim(), body: body.trim(), created_by: userId, created_at: new Date().toISOString(), read: false })
+    if (result.error) setError('বার্তা পাঠানো যায়নি। Firestore security rules প্রয়োগ করা হয়েছে কি না দেখুন.')
+    else { setTitle(''); setBody(''); setMemberId(''); await load() }
+    setBusy(false)
+  }
+  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · যোগাযোগ</div><h1>{role === 'super_admin' ? 'সদস্যকে ব্যক্তিগত বার্তা' : 'অ্যাডমিনের বার্তা'}</h1><p>{role === 'super_admin' ? 'একজন নির্দিষ্ট সদস্যকে বার্তা পাঠান' : 'অ্যাডমিনের পাঠানো আপনার জন্য বার্তা'}</p></div></div>{error && <div className="notice error-notice">{error}</div>}{role === 'super_admin' && <form className="panel entry-form" onSubmit={(event) => void send(event)}><div className="field-grid"><label>সদস্য বেছে নিন<select required value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">সদস্য বেছে নিন</option>{members.map((member) => <option key={member.id} value={member.id}>{member.member_id} · {member.full_name}</option>)}</select></label><label>বার্তার শিরোনাম<input required value={title} onChange={(event) => setTitle(event.target.value)} /></label><label className="settings-wide">বার্তা<textarea required rows={4} value={body} onChange={(event) => setBody(event.target.value)} /></label></div><button className="primary-button" disabled={busy || !members.length}>{busy ? 'পাঠানো হচ্ছে…' : 'বার্তা পাঠান'}</button></form>}<section className="panel records-panel" style={{ marginTop: 18 }}><div className="table-scroll"><table><thead><tr>{role === 'super_admin' && <th>সদস্য</th>}<th>শিরোনাম</th><th>বার্তা</th><th>পাঠানোর তারিখ</th></tr></thead><tbody>{messages.map((message) => <tr key={String(message.id)}>{role === 'super_admin' && <td>{members.find((member) => member.id === message.member_id)?.full_name ?? 'সদস্য'}</td>}<td>{String(message.title ?? '')}</td><td>{String(message.body ?? '')}</td><td>{String(message.created_at ?? '').slice(0, 10)}</td></tr>)}</tbody></table>{!messages.length && <div className="table-empty">এখনো কোনো বার্তা নেই</div>}</div></section></>
 }
 type FormField = { key: string; label: string; type?: string; required?: boolean; options?: { value: string; label: string }[] }
 type DepositReceipt = { kind: 'monthly' | 'annual'; receiptNumber: string; memberName: string; memberNumber: string; amount: number; date: string; period: string; paymentMethod: string; reference: string }
@@ -353,7 +388,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const [receipt, setReceipt] = useState<DepositReceipt | null>(null)
   const tablePages: TableKey[] = ['members', 'monthly_savings', 'annual_fees', 'financial_transactions', 'investments', 'qard_hasan_loans']
   const fields: Partial<Record<TableKey, FormField[]>> = {
-    members: [{ key: 'full_name', label: 'পূর্ণ নাম', required: true }, { key: 'father_name', label: 'পিতার নাম' }, { key: 'mother_name', label: 'মাতার নাম' }, { key: 'mobile', label: 'মোবাইল নম্বর' }, { key: 'whatsapp', label: 'হোয়াটসঅ্যাপ নম্বর' }, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'email', label: 'প্রধান Gmail', type: 'email' }, { key: 'joining_date', label: 'যোগদানের তারিখ', type: 'date', required: true }, { key: 'present_address', label: 'বর্তমান ঠিকানা' }, { key: 'permanent_address', label: 'স্থায়ী ঠিকানা' }, { key: 'notes', label: 'অতিরিক্ত তথ্য' }],
+    members: [{ key: 'full_name', label: 'পূর্ণ নাম', required: true }, { key: 'father_name', label: 'পিতার নাম' }, { key: 'mother_name', label: 'মাতার নাম' }, { key: 'mobile', label: 'সদস্যের ফোন নম্বর', required: true }, { key: 'whatsapp', label: 'হোয়াটসঅ্যাপ নম্বর' }, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'joining_date', label: 'যোগদানের তারিখ', type: 'date', required: true }, { key: 'present_address', label: 'বর্তমান ঠিকানা' }, { key: 'permanent_address', label: 'স্থায়ী ঠিকানা' }, { key: 'notes', label: 'অতিরিক্ত তথ্য' }],
     monthly_savings: [membersField, { key: 'amount', label: 'জমার পরিমাণ', type: 'number', required: true }, { key: 'collection_month', label: 'মাস', type: 'select', required: true, options: Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: monthName(i + 1) })) }, { key: 'collection_year', label: 'বছর', type: 'number', required: true }, { key: 'payment_date', label: 'জমার তারিখ', type: 'date', required: true }, { key: 'payment_method', label: 'পরিশোধ পদ্ধতি' }, { key: 'reference_number', label: 'রেফারেন্স নম্বর' }],
     annual_fees: [membersField, { key: 'financial_year', label: 'অর্থবছর', required: true }, { key: 'amount', label: 'ফি-এর পরিমাণ', type: 'number', required: true }, { key: 'payment_date', label: 'পরিশোধের তারিখ', type: 'date', required: true }, { key: 'payment_method', label: 'পরিশোধ পদ্ধতি' }],
     financial_transactions: [{ key: 'transaction_date', label: 'লেনদেনের তারিখ', type: 'date', required: true }, { key: 'transaction_type', label: 'ধরন', type: 'select', required: true, options: [{ value: 'income', label: 'আয়' }, { value: 'expense', label: 'ব্যয়' }] }, { key: 'category', label: 'খাত', required: true }, { key: 'amount', label: 'পরিমাণ', type: 'number', required: true }, { key: 'description', label: 'বিবরণ', required: true }, { key: 'reference_number', label: 'রেফারেন্স নম্বর' }, { key: 'payment_method', label: 'পরিশোধ পদ্ধতি' }],
@@ -377,9 +412,9 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     qard_hasan_loans: ['notes','status'],
   }
   const load = async (targetPage = pageIndex) => {
-    if (!supabase || !tablePages.includes(page as TableKey)) { setLoading(false); return }
+    if (!firebaseDb || !tablePages.includes(page as TableKey)) { setLoading(false); return }
     setLoading(true); setError('')
-    let builder = supabase.from(page as TableKey).select('*', { count: 'exact' })
+    let builder = firebaseDb.from(page as TableKey).select('*', { count: 'exact' })
     const term = searchQuery.trim().replace(/[,%()*\\]/g, ' ').replace(/\s+/g, ' ')
     const columnsToSearch = searchableColumns[page as TableKey] ?? []
     if (term && columnsToSearch.length) builder = builder.or(columnsToSearch.map((column) => `${column}.ilike.%${term}%`).join(','))
@@ -387,8 +422,8 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     if (query.error) { setError('এই পাতার তথ্য আনা যায়নি। সংযোগ ঠিক করে আবার রিফ্রেশ করুন।'); setRows([]); setTotalRows(0) }
     else { setRows((query.data ?? []) as Record<string, unknown>[]); setTotalRows(query.count ?? 0) }
     if (['monthly_savings', 'annual_fees'].includes(page)) {
-      const result = await fetchAllRows((from,to) => supabase!.from('members').select('id,member_id,full_name').order('member_number').range(from,to))
-      if (!result.error) setMembers(result.data ?? [])
+      const result = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name').order('member_number').range(from,to))
+      if (!result.error) setMembers((result.data ?? []) as { id: string; member_id: string; full_name: string }[])
     }
     setLoading(false)
   }
@@ -399,7 +434,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const currentColumns = columns[page as TableKey] ?? []
   const visibleRows = rows
   const add = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); if (!supabase || !currentFields) return
+    event.preventDefault(); if (!firebaseDb || !currentFields) return
     const formElement = event.currentTarget
     setSaving(true); setError('')
     const form = new FormData(formElement)
@@ -410,26 +445,18 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
       let result: { error: { message: string } | null }
       if (page === 'financial_transactions') {
         const { transaction_type, ...fields } = payload
-        const posted = await withTimeout(supabase.rpc('post_financial_transaction', { payload: { ...fields, transaction_type, amount: Number(fields.amount), transaction_number: `SWT-TXN-${crypto.randomUUID()}` } }))
+        const posted = await withTimeout(firebaseDb.rpc('post_financial_transaction', { payload: { ...fields, transaction_type, amount: Number(fields.amount), transaction_number: `SWT-TXN-${crypto.randomUUID()}` } }))
         result = { error: posted.error }
       } else if (page === 'members' && editing && typeof editing.id === 'string') {
-        result = await withTimeout(supabase.from('members').update({ ...payload, share_number: payload.share_number || null, email: payload.email || null }).eq('id', editing.id))
+        result = await withTimeout(firebaseDb.from('members').update({ ...payload, share_number: payload.share_number || null }).eq('id', editing.id))
       } else if (page === 'members') {
-        const inserted = await withTimeout(supabase.from('members').insert({ ...payload, share_number: payload.share_number || null, email: payload.email || null, status: 'active' }).select('id').single())
+        const inserted = await withTimeout(firebaseDb.from('members').insert({ ...payload, share_number: payload.share_number || null, status: 'active' }).select('id').single())
         result = { error: inserted.error }
-        if (!inserted.error && payload.email) {
-          const memberEmail = payload.email.trim().toLowerCase()
-          const account = await withTimeout(supabase.from('profiles').select('id,role').eq('email', memberEmail).maybeSingle())
-          if (account.data?.id && account.data.role === 'member') {
-            const linked = await withTimeout(supabase.from('members').update({ auth_user_id: account.data.id }).eq('id', inserted.data.id))
-            if (linked.error) setError('সদস্য তৈরি হয়েছে, তবে লগইন অ্যাকাউন্ট যুক্ত হয়নি। Supabase Auth-এ এই ইমেইলের user তৈরি আছে কি না যাচাই করুন।')
-          }
-        }
-      } else if (page === 'investments') result = await withTimeout(supabase.from('investments').insert({ ...payload, invested_amount: Number(payload.invested_amount), current_value: Number(payload.current_value), maturity_date: payload.maturity_date || null, notes: payload.notes || null, status: 'active', created_by: userId }))
-      else if (page === 'qard_hasan_loans') result = await withTimeout(supabase.from('qard_hasan_loans').insert({ member_id: payload.member_id, principal_amount: Number(payload.principal_amount), outstanding_amount: Number(payload.principal_amount), disbursement_date: payload.disbursement_date, notes: payload.notes || null, status: 'active', approved_by: userId }))
-      else if (page === 'monthly_savings') result = await withTimeout(supabase.from('monthly_savings').insert({ ...payload, amount: Number(payload.amount), member_id: payload.member_id, receipt_number: receiptNumber, created_by: userId }))
-      else if (page === 'annual_fees') result = await withTimeout(supabase.from('annual_fees').insert({ ...payload, amount: Number(payload.amount), receipt_number: receiptNumber, created_by: userId }))
-      else result = await withTimeout(supabase.from('share_registry').insert({ ...payload, share_value: Number(payload.share_value), member_id: payload.member_id, created_by: userId }))
+      } else if (page === 'investments') result = await withTimeout(firebaseDb.from('investments').insert({ ...payload, invested_amount: Number(payload.invested_amount), current_value: Number(payload.current_value), maturity_date: payload.maturity_date || null, notes: payload.notes || null, status: 'active', created_by: userId }))
+      else if (page === 'qard_hasan_loans') result = await withTimeout(firebaseDb.from('qard_hasan_loans').insert({ member_id: payload.member_id, principal_amount: Number(payload.principal_amount), outstanding_amount: Number(payload.principal_amount), disbursement_date: payload.disbursement_date, notes: payload.notes || null, status: 'active', approved_by: userId }))
+      else if (page === 'monthly_savings') result = await withTimeout(firebaseDb.from('monthly_savings').insert({ ...payload, amount: Number(payload.amount), member_id: payload.member_id, receipt_number: receiptNumber, created_by: userId }))
+      else if (page === 'annual_fees') result = await withTimeout(firebaseDb.from('annual_fees').insert({ ...payload, amount: Number(payload.amount), receipt_number: receiptNumber, created_by: userId }))
+      else result = await withTimeout(firebaseDb.from('share_registry').insert({ ...payload, share_value: Number(payload.share_value), member_id: payload.member_id, created_by: userId }))
 
       if (result.error) {
         const duplicate = result.error.message.toLowerCase().includes('duplicate') || result.error.message.toLowerCase().includes('unique')
@@ -449,54 +476,18 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     }
   }
   const deleteMember = async (row: Record<string, unknown>) => {
-    if (!supabase || typeof row.id !== 'string') return
+    if (!firebaseDb || typeof row.id !== 'string') return
     const fullName = String(row.full_name ?? '')
-    if (!window.confirm(`“${fullName}” সদস্যকে স্থায়ীভাবে মুছবে? তার ব্যক্তিগত তথ্য ও যুক্ত Gmail লগইন মুছবে; আর্থিক হিসাব পরিচয় ছাড়া থাকবে।`)) return
+    if (!window.confirm(`“${fullName}” সদস্যকে স্থায়ীভাবে মুছবে? তার ব্যক্তিগত তথ্য ও লগইন সংযোগ মুছবে; আর্থিক হিসাব পরিচয় ছাড়া থাকবে।`)) return
     if (window.prompt(`নিশ্চিত করতে সদস্যের নামটি লিখুন: ${fullName}`)?.trim() !== fullName) { setError('নাম মেলেনি, মুছে ফেলা হয়নি।'); return }
     setSaving(true); setError('')
-    const result = await supabase.rpc('delete_member_and_anonymize', { target_member_id: row.id })
-    if (result.error) setError(result.error.message.includes('function') ? 'মুছে ফেলার ডেটাবেস পরিবর্তনটি এখনো Supabase-এ চালানো হয়নি।' : 'সদস্য মুছে ফেলা যায়নি। ডেটাবেসের অনুমতি যাচাই করুন।')
+    const result = await firebaseDb.rpc('delete_member_and_anonymize', { target_member_id: row.id })
+    if (result.error) setError(result.error.message.includes('function') ? 'মুছে ফেলার ডেটাবেস পরিবর্তনটি এখনো Firebase-এ চালানো হয়নি।' : 'সদস্য মুছে ফেলা যায়নি। ডেটাবেসের অনুমতি যাচাই করুন।')
     else { setPageIndex(0); await load(0); setError(`${fullName}র সদস্য-পরিচয় ও লগইন মুছে গেছে। আর্থিক হিসাব পরিচয়হীনভাবে সংরক্ষিত আছে।`) }
     setSaving(false)
   }
-  const manageLogin = async (row: Record<string, unknown>, makePrimary = false, requestedAddress?: string) => {
-    if (!supabase || typeof row.id !== 'string') return
-    const address = requestedAddress?.trim() || window.prompt(makePrimary ? 'সদস্যের নতুন প্রধান Gmail লিখুন:' : 'সদস্যের বিকল্প Gmail লিখুন:')?.trim()
-    if (!address) return
-    setError(''); setSaving(true)
-    const normalizedEmail = address.toLowerCase()
-    if (!makePrimary) {
-      const approval = await supabase.rpc('approve_member_login_email', { target_member_id: row.id, approved_email: normalizedEmail })
-      if (approval.error) setError('Gmail অনুমোদিত হয়নি। নিশ্চিত করুন এটি অন্য সদস্যের নয় এবং নতুন SQL পরিবর্তনটি Supabase-এ চালানো হয়েছে।')
-      else setError('Gmail অনুমোদন করা হয়েছে। সদস্য এখন এই ঠিকানাটি দিয়ে Google sign-in করতে পারবেন।')
-      setSaving(false); return
-    }
-    const sent = await supabase.auth.signInWithOtp({ email: normalizedEmail, options: { emailRedirectTo: authRedirectUrl } })
-    if (sent.error) { setError('Gmail যাচাইয়ের link পাঠানো যায়নি। ঠিকানা যাচাই করে আবার চেষ্টা করুন।'); setSaving(false); return }
-    const profile = await supabase.from('profiles').select('id,role').eq('email', normalizedEmail).maybeSingle()
-    if (profile.error || !profile.data || profile.data.role !== 'member') { setError('Gmail যাচাইয়ের link পাঠানো হয়েছে, তবে account যুক্ত হয়নি। একটু পরে আবার চেষ্টা করুন।'); setSaving(false); return }
-    const already = await supabase.from('members').select('id').eq('auth_user_id', profile.data.id).maybeSingle()
-    const aliasOwner = await supabase.from('member_login_accounts').select('member_id').eq('auth_user_id', profile.data.id).maybeSingle()
-    if ((already.data && already.data.id !== row.id) || (aliasOwner.data && aliasOwner.data.member_id !== row.id)) { setError('এই Gmail অন্য সদস্যের সাথে যুক্ত আছে।'); setSaving(false); return }
-    if (makePrimary) {
-      const oldAccountId = typeof row.auth_user_id === 'string' ? row.auth_user_id : null
-      if (oldAccountId === profile.data.id) { setError('এই Gmail ইতিমধ্যেই সদস্যের সাথে যুক্ত আছে।'); setSaving(false); return }
-      if (oldAccountId && oldAccountId !== profile.data.id) {
-        const oldAlias = await supabase.from('member_login_accounts').select('id').eq('auth_user_id', oldAccountId).maybeSingle()
-        if (!oldAlias.data) {
-          const oldProfile = await supabase.from('profiles').select('email').eq('id', oldAccountId).maybeSingle()
-          if (!oldProfile.data?.email) { setError('পুরোনো Gmail খুঁজে পাওয়া যায়নি, তাই নিরাপদে পরিবর্তন করা যায়নি।'); setSaving(false); return }
-          const savedOld = await supabase.from('member_login_accounts').insert({ member_id: row.id, auth_user_id: oldAccountId, email: oldProfile.data.email, added_by: (await supabase.auth.getUser()).data.user?.id })
-          if (savedOld.error) { setError('পুরোনো Gmail-টি বিকল্প হিসেবে সংরক্ষণ করা যায়নি, তাই পরিবর্তন করা হয়নি।'); setSaving(false); return }
-        }
-      }
-      const changed = await supabase.from('members').update({ auth_user_id: profile.data.id, email: normalizedEmail }).eq('id', row.id)
-      if (changed.error) setError('প্রধান Gmail বদলানো যায়নি।')
-      else { await supabase.from('member_login_accounts').delete().eq('auth_user_id', profile.data.id); await load(); setError(oldAccountId ? 'নতুন Gmail প্রধান হয়েছে; আগের Gmail বিকল্প হিসেবে রাখা হয়েছে।' : 'প্রধান Gmail সদস্যের সাথে যুক্ত হয়েছে।') }
-    }
-    setSaving(false)
-  }
     if (page === 'funds') return <FundModule label={label} />
+  if (page === 'messages') return <MessagesModule role={role} userId={userId} />
   if (page === 'reports') return <ReportModule label={label} />
   if (page === 'constitution') return <ConstitutionPage />
   if (page === 'settings') return <SettingsModule userId={userId} email={email} />
@@ -504,7 +495,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · ব্যবস্থাপনা</div><h1>{label}</h1><p>ডেটাবেসে থাকা সব রেকর্ড · মোট {new Intl.NumberFormat('bn-BD').format(totalRows)}টি</p></div>{currentFields && role === 'super_admin' && <button className="primary-button" onClick={() => { setEditing(null); setFormOpen(true) }}><Plus size={17} /> নতুন যোগ করুন</button>}</div>
     {error && <div className="notice error-notice">{error}</div>}
     {formOpen && currentFields && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) { setFormOpen(false); setEditing(null) } }}><section className="entry-modal"><div className="modal-heading"><div><b>{editing ? 'সদস্যের তথ্য সম্পাদনা' : `নতুন ${label}`}</b><span>{editing ? 'পরিবর্তন সংরক্ষণ করলে সদস্যের তথ্য হালনাগাদ হবে' : 'তথ্য সংরক্ষণ হলে ডেটাবেসে যুক্ত হবে'}</span></div><button className="close-modal" onClick={() => { setFormOpen(false); setEditing(null) }} aria-label="বন্ধ"><X size={18} /></button></div><form onSubmit={add} className="entry-form"><div className="field-grid">{currentFields.map((field) => <label key={field.key}>{field.label}{field.type === 'select' ? <select name={field.key} required={field.required} defaultValue="">{field.key === 'member_id' ? <><option value="">সদস্য বেছে নিন</option>{members.map((member) => <option value={member.id} key={member.id}>{member.member_id} · {member.full_name}</option>)}</> : <><option value="">নির্বাচন করুন</option>{field.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</>}</select> : <input name={field.key} type={field.type ?? 'text'} required={field.required} readOnly={Boolean(editing?.auth_user_id && field.key === 'email')} min={field.type === 'number' ? '0.01' : undefined} step={field.type === 'number' ? '0.01' : undefined} defaultValue={editing ? String(editing[field.key] ?? '') : field.key === 'joining_date' || field.key === 'payment_date' || field.key === 'issue_date' || field.key === 'start_date' || field.key === 'disbursement_date' ? new Date().toISOString().slice(0,10) : field.key === 'collection_month' ? String(new Date().getMonth()+1) : field.key === 'collection_year' ? String(new Date().getFullYear()) : undefined} />}</label>)}</div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => { setFormOpen(false); setEditing(null) }}>বাতিল</button><button className="primary-button" disabled={saving}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'সংরক্ষণ করুন'}</button></div></form></section></div>}
-    {page === 'members' && <div className="member-help"><ShieldCheck size={18} /><span><b>সদস্যের Google লগইন:</b> সদস্যের প্রধান Gmail দিয়ে Google sign-in করলেই প্রবেশ হবে। বিকল্প Gmail অনুমোদন করতে “Gmail অনুমোদন” এবং প্রধান ঠিকানা বদলাতে “প্রধান Gmail বদলান” ব্যবহার করুন। সদস্য মুছলে তার পরিচয় ও লগইন মুছে যাবে; আর্থিক হিসাব পরিচয়হীন থাকবে।</span></div>}
+    {page === 'members' && <div className="member-help"><ShieldCheck size={18} /><span><b>সদস্যের ফোন লগইন:</b> তালিকায় সদস্যের অনন্য মোবাইল নম্বর দিন। সদস্য ওই নম্বরে SMS যাচাইকরণ করে শুধু নিজের হিসাব দেখবেন। SMS-এ Firebase billing লাগতে পারে।</span></div>}
     {receipt && (
       <div className="modal-backdrop receipt-backdrop">
         <section className="receipt-dialog">
@@ -525,7 +516,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
         </section>
       </div>
     )}
-    <section className="panel records-panel"><div className="records-toolbar"><b>{label} তালিকা</b><input aria-label="সব রেকর্ডে খুঁজুন" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="সব রেকর্ডে খুঁজুন…" /><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr>{currentColumns.map((col) => <th key={col.key}>{col.label}</th>)}{page === 'members' && <th>ব্যবস্থা</th>}</tr></thead><tbody>{visibleRows.map((row, index) => <tr key={String(row.id ?? index)}>{currentColumns.map((col) => <td key={col.key}>{col.money ? fmt(Number(row[col.key] ?? 0)) : col.key === 'member_id' && page !== 'members' ? (members.find((m) => m.id === row.member_id)?.member_id ?? String(row[col.key] ?? '').slice(0,8)) : displayValue(col.key, row[col.key])}</td>)}{page === 'members' && <td className="row-actions"><button className="row-action row-edit" onClick={() => { setEditing(row); setFormOpen(true) }}>সম্পাদনা</button><button className="row-action" disabled={saving} onClick={() => void manageLogin(row, false)}>Gmail অনুমোদন</button><button className="row-action row-reactivate" disabled={saving} onClick={() => void manageLogin(row, true)}>প্রধান Gmail বদলান</button><button className="row-action row-delete" disabled={saving} onClick={() => void deleteMember(row)}>স্থায়ীভাবে মুছুন</button></td>}</tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !visibleRows.length && <div className="table-empty">{search ? 'এই খোঁজে কোনো রেকর্ড নেই।' : 'এখনো কোনো তথ্য নেই। বাস্তব তথ্য যোগ হলে এখানে দেখা যাবে।'}</div>}</div><div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil(totalRows / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= totalRows || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div></section></>
+    <section className="panel records-panel"><div className="records-toolbar"><b>{label} তালিকা</b><input aria-label="সব রেকর্ডে খুঁজুন" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="সব রেকর্ডে খুঁজুন…" /><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr>{currentColumns.map((col) => <th key={col.key}>{col.label}</th>)}{page === 'members' && <th>ব্যবস্থা</th>}</tr></thead><tbody>{visibleRows.map((row, index) => <tr key={String(row.id ?? index)}>{currentColumns.map((col) => <td key={col.key}>{col.money ? fmt(Number(row[col.key] ?? 0)) : col.key === 'member_id' && page !== 'members' ? (members.find((m) => m.id === row.member_id)?.member_id ?? String(row[col.key] ?? '').slice(0,8)) : displayValue(col.key, row[col.key])}</td>)}{page === 'members' && <td className="row-actions"><button className="row-action row-edit" onClick={() => { setEditing(row); setFormOpen(true) }}>সম্পাদনা</button><button className="row-action row-delete" disabled={saving} onClick={() => void deleteMember(row)}>স্থায়ীভাবে মুছুন</button></td>}</tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !visibleRows.length && <div className="table-empty">{search ? 'এই খোঁজে কোনো রেকর্ড নেই।' : 'এখনো কোনো তথ্য নেই। বাস্তব তথ্য যোগ হলে এখানে দেখা যাবে।'}</div>}</div><div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil(totalRows / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= totalRows || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div></section></>
 }
 
 function FundModule({ label }: { label: string }) {
@@ -535,20 +526,20 @@ function FundModule({ label }: { label: string }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const load = async () => {
-    if (!supabase) return
+    if (!firebaseDb) return
     setLoading(true)
-    const result = await fetchAllRows((from,to) => supabase!.from('financial_transactions').select('transaction_number,transaction_date,category,amount,description,reference_number').eq('transaction_type', 'fund').order('transaction_date', { ascending: false }).range(from,to))
+    const result = await fetchAllRows((from,to) => firebaseDb!.from('financial_transactions').select('transaction_number,transaction_date,category,amount,description,reference_number').eq('transaction_type', 'fund').order('transaction_date', { ascending: false }).range(from,to))
     if (result.error) { setError('সব তহবিলের তথ্য আনা যায়নি। সংযোগ ঠিক করে আবার রিফ্রেশ করুন।'); setRows([]) }
-    else { setRows(result.data ?? []); setError('') }
+    else { setRows((result.data ?? []) as { transaction_number: string; transaction_date: string; category: string; amount: number; description: string; reference_number: string | null }[]); setError('') }
     setLoading(false)
   }
   useEffect(() => { void load() }, [])
   const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!supabase) return
+    if (!firebaseDb) return
     setSaving(true); setError('')
     const values = Object.fromEntries(new FormData(event.currentTarget).entries()) as Record<string, string>
-    const result = await supabase.rpc('post_financial_transaction', { payload: { transaction_number: `SWT-FUND-${crypto.randomUUID()}`, transaction_date: values.transaction_date, transaction_type: 'fund', category: 'Khidmat-e-Khalq', amount: Number(values.amount), description: values.description, reference_number: values.reference_number || null } })
+    const result = await firebaseDb.rpc('post_financial_transaction', { payload: { transaction_number: `SWT-FUND-${crypto.randomUUID()}`, transaction_date: values.transaction_date, transaction_type: 'fund', category: 'Khidmat-e-Khalq', amount: Number(values.amount), description: values.description, reference_number: values.reference_number || null } })
     if (result.error) setError('তহবিলের বরাদ্দ সংরক্ষণ হয়নি। অর্থের পরিমাণ ও হিসাবের অনুমতি যাচাই করুন।')
     else { setFormOpen(false); await load() }
     setSaving(false)
@@ -565,9 +556,9 @@ function ReportModule({ label }: { label: string }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const load = async () => {
-    if (!supabase || from > to) { setError('শুরুর তারিখ শেষ তারিখের আগের হতে হবে।'); return }
+    if (!firebaseDb || from > to) { setError('শুরুর তারিখ শেষ তারিখের আগের হতে হবে।'); return }
     setLoading(true); setError('')
-    const result = await fetchAllRows((start,end) => supabase!.from('financial_transactions').select('transaction_number,transaction_date,category,amount,transaction_type').gte('transaction_date', from).lte('transaction_date', to).order('transaction_date', { ascending: false }).range(start,end))
+    const result = await fetchAllRows((start,end) => firebaseDb!.from('financial_transactions').select('transaction_number,transaction_date,category,amount,transaction_type').gte('transaction_date', from).lte('transaction_date', to).order('transaction_date', { ascending: false }).range(start,end))
     if (result.error) { setError('সম্পূর্ণ রিপোর্ট আনা যায়নি। অসম্পূর্ণ যোগফল দেখানো হচ্ছে না।'); setRows([]) }
     else setRows((result.data ?? []) as RecentTransaction[])
     setLoading(false)
@@ -633,17 +624,17 @@ function SettingsModule({ userId, email }: { userId: string; email: string }) {
   useEffect(() => {
     let alive = true
     const load = async () => {
-      if (!supabase) return
+      if (!firebaseDb) return
       setLoading(true); setError('')
       const [profileResult, members, memberCount, savings, fees, shares, transactions, loans] = await Promise.all([
-        supabase.from('institutional_settings').select('value').eq('key', 'organization_profile').maybeSingle(),
-        fetchAllRows((from, to) => supabase!.from('members').select('id,status,auth_user_id').range(from, to)),
-        supabase.from('members').select('id', { count: 'exact', head: true }),
-        supabase.from('monthly_savings').select('id', { count: 'exact', head: true }),
-        supabase.from('annual_fees').select('id', { count: 'exact', head: true }),
-        supabase.from('share_registry').select('id', { count: 'exact', head: true }),
-        supabase.from('financial_transactions').select('id', { count: 'exact', head: true }),
-        supabase.from('qard_hasan_loans').select('id', { count: 'exact', head: true }),
+        firebaseDb.from('institutional_settings').select('value').eq('key', 'organization_profile').maybeSingle(),
+        fetchAllRows((from, to) => firebaseDb!.from('members').select('id,status,auth_user_id').range(from, to)),
+        firebaseDb.from('members').select('id', { count: 'exact', head: true }),
+        firebaseDb.from('monthly_savings').select('id', { count: 'exact', head: true }),
+        firebaseDb.from('annual_fees').select('id', { count: 'exact', head: true }),
+        firebaseDb.from('share_registry').select('id', { count: 'exact', head: true }),
+        firebaseDb.from('financial_transactions').select('id', { count: 'exact', head: true }),
+        firebaseDb.from('qard_hasan_loans').select('id', { count: 'exact', head: true }),
       ])
       if (!alive) return
       if (profileResult.error) setError('প্রতিষ্ঠানের সেটিংস লোড হয়নি। আবার চেষ্টা করুন।')
@@ -660,20 +651,20 @@ function SettingsModule({ userId, email }: { userId: string; email: string }) {
   }, [])
   const saveProfile = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!supabase) return
+    if (!firebaseDb) return
     setSaving(true); setMessage(''); setError('')
-    const result = await supabase.from('institutional_settings').upsert({ key: 'organization_profile', value: profile, updated_by: userId, effective_from: new Date().toISOString().slice(0, 10), updated_at: new Date().toISOString() }, { onConflict: 'key' })
+    const result = await firebaseDb.from('institutional_settings').upsert({ key: 'organization_profile', value: profile, updated_by: userId, effective_from: new Date().toISOString().slice(0, 10), updated_at: new Date().toISOString() }, { onConflict: 'key' })
     if (result.error) setError('সেটিংস সংরক্ষণ হয়নি। আবার চেষ্টা করুন।')
     else setMessage('প্রতিষ্ঠানের পরিচিতি সংরক্ষণ হয়েছে।')
     setSaving(false)
   }
   const changePassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!supabase) return
+    if (!firebaseDb) return
     if (newPassword.length < 8) { setError('নতুন পাসওয়ার্ড অন্তত ৮ অক্ষরের হতে হবে।'); return }
     if (newPassword !== confirmPassword) { setError('দুটি পাসওয়ার্ড মিলছে না।'); return }
     setSaving(true); setMessage(''); setError('')
-    const result = await supabase.auth.updateUser({ password: newPassword })
+    const result = await firebaseDb.auth.updateUser({ password: newPassword })
     if (result.error) setError('পাসওয়ার্ড বদলানো যায়নি। আবার চেষ্টা করুন।')
     else { setMessage('অ্যাকাউন্টের পাসওয়ার্ড বদলানো হয়েছে।'); setNewPassword(''); setConfirmPassword('') }
     setSaving(false)
@@ -681,9 +672,9 @@ function SettingsModule({ userId, email }: { userId: string; email: string }) {
   const number = (value: number) => new Intl.NumberFormat('bn-BD').format(value)
   return <div className="settings-page"><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · প্রশাসন</div><h1>সেটিংস</h1><p>প্রতিষ্ঠানের পরিচিতি, অ্যাকাউন্ট নিরাপত্তা ও ডেটাবেসের অবস্থা</p></div><button className="secondary-button" onClick={() => window.location.reload()}>রিফ্রেশ</button></div>
     {error && <div className="notice error-notice">{error}</div>}{message && <div className="notice success-notice">{message}</div>}
-    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-brand-icon"><BookOpen size={20} /></div><div><h2>প্রতিষ্ঠানের পরিচিতি</h2><p>এই তথ্য Supabase-এ সংরক্ষিত থাকবে</p></div></div><form className="settings-form" onSubmit={saveProfile}><label>প্রতিষ্ঠানের নাম<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label><label>মূলমন্ত্র / পরিচিতি<input value={profile.motto} onChange={(e) => setProfile({ ...profile, motto: e.target.value })} /></label><label>প্রাতিষ্ঠানিক ইমেইল<input type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} placeholder="প্রতিষ্ঠানের যোগাযোগ ইমেইল" /></label><label>যোগাযোগ নম্বর<input type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></label><label>হোয়াটসঅ্যাপ নম্বর<input type="tel" value={profile.whatsapp} onChange={(e) => setProfile({ ...profile, whatsapp: e.target.value })} /></label><label className="settings-wide">প্রতিষ্ঠানের ঠিকানা<textarea rows={2} value={profile.address} onChange={(e) => setProfile({ ...profile, address: e.target.value })} /></label><div className="settings-actions"><span>{loading ? 'লোড হচ্ছে…' : 'পরিবর্তনগুলো সংরক্ষণ করুন'}</span><button className="primary-button" disabled={saving || loading}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'পরিচিতি সংরক্ষণ'}</button></div></form></section>
-    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-security-icon"><ShieldCheck size={20} /></div><div><h2>অ্যাকাউন্ট নিরাপত্তা</h2><p>সুপার অ্যাডমিন লগইন সুরক্ষিত রাখুন</p></div></div><div className="settings-account"><span>বর্তমান লগইন ইমেইল</span><strong>{email}</strong></div><form className="settings-form settings-password-form" onSubmit={changePassword}><label>নতুন পাসওয়ার্ড<input type="password" required minLength={8} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="অন্তত ৮ অক্ষর" /></label><label>পাসওয়ার্ড আবার লিখুন<input type="password" required minLength={8} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="একই পাসওয়ার্ড লিখুন" /></label><div className="settings-actions settings-wide"><span>পাসওয়ার্ড শুধু আপনার Supabase অ্যাকাউন্টে বদলাবে</span><button className="secondary-button" disabled={saving}>{saving ? 'অপেক্ষা করুন…' : 'পাসওয়ার্ড পরিবর্তন'}</button></div></form></section>
-    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-data-icon"><LayoutDashboard size={20} /></div><div><h2>ডেটাবেস ও কার্যক্রম</h2><p>Supabase-এ সংরক্ষিত বাস্তব রেকর্ডের মোট সংখ্যা</p></div></div><div className="settings-stat-grid">{[{label:'মোট সদস্য',value:counts?.members},{label:'সক্রিয় সদস্য',value:counts?.active},{label:'লগইন যুক্ত সদস্য',value:counts?.linked},{label:'মাসিক সঞ্চয়',value:counts?.savings},{label:'বার্ষিক ফি',value:counts?.fees},{label:'শেয়ার রেকর্ড',value:counts?.shares},{label:'আয়–ব্যয় লেনদেন',value:counts?.transactions},{label:'কর্জে হাসানা রেকর্ড',value:counts?.loans}].map((item) => <article key={item.label}><span>{item.label}</span><strong>{loading || item.value === undefined ? '…' : number(item.value)}</strong></article>)}</div><div className="settings-info-strip"><ShieldCheck size={17} /><span>সময় অঞ্চল: বাংলাদেশ (ঢাকা) · মুদ্রা: বাংলাদেশি টাকা (৳) · সদস্যের আর্থিক তথ্য ডেটাবেস নীতির মাধ্যমে সুরক্ষিত</span></div></section>
+    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-brand-icon"><BookOpen size={20} /></div><div><h2>প্রতিষ্ঠানের পরিচিতি</h2><p>এই তথ্য Firebase-এ সংরক্ষিত থাকবে</p></div></div><form className="settings-form" onSubmit={saveProfile}><label>প্রতিষ্ঠানের নাম<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label><label>মূলমন্ত্র / পরিচিতি<input value={profile.motto} onChange={(e) => setProfile({ ...profile, motto: e.target.value })} /></label><label>প্রাতিষ্ঠানিক ইমেইল<input type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} placeholder="প্রতিষ্ঠানের যোগাযোগ ইমেইল" /></label><label>যোগাযোগ নম্বর<input type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></label><label>হোয়াটসঅ্যাপ নম্বর<input type="tel" value={profile.whatsapp} onChange={(e) => setProfile({ ...profile, whatsapp: e.target.value })} /></label><label className="settings-wide">প্রতিষ্ঠানের ঠিকানা<textarea rows={2} value={profile.address} onChange={(e) => setProfile({ ...profile, address: e.target.value })} /></label><div className="settings-actions"><span>{loading ? 'লোড হচ্ছে…' : 'পরিবর্তনগুলো সংরক্ষণ করুন'}</span><button className="primary-button" disabled={saving || loading}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'পরিচিতি সংরক্ষণ'}</button></div></form></section>
+    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-security-icon"><ShieldCheck size={20} /></div><div><h2>অ্যাকাউন্ট নিরাপত্তা</h2><p>সুপার অ্যাডমিন লগইন সুরক্ষিত রাখুন</p></div></div><div className="settings-account"><span>বর্তমান লগইন ইমেইল</span><strong>{email}</strong></div><form className="settings-form settings-password-form" onSubmit={changePassword}><label>নতুন পাসওয়ার্ড<input type="password" required minLength={8} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="অন্তত ৮ অক্ষর" /></label><label>পাসওয়ার্ড আবার লিখুন<input type="password" required minLength={8} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="একই পাসওয়ার্ড লিখুন" /></label><div className="settings-actions settings-wide"><span>পাসওয়ার্ড শুধু আপনার Firebase অ্যাকাউন্টে বদলাবে</span><button className="secondary-button" disabled={saving}>{saving ? 'অপেক্ষা করুন…' : 'পাসওয়ার্ড পরিবর্তন'}</button></div></form></section>
+    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-data-icon"><LayoutDashboard size={20} /></div><div><h2>ডেটাবেস ও কার্যক্রম</h2><p>Firebase-এ সংরক্ষিত বাস্তব রেকর্ডের মোট সংখ্যা</p></div></div><div className="settings-stat-grid">{[{label:'মোট সদস্য',value:counts?.members},{label:'সক্রিয় সদস্য',value:counts?.active},{label:'লগইন যুক্ত সদস্য',value:counts?.linked},{label:'মাসিক সঞ্চয়',value:counts?.savings},{label:'বার্ষিক ফি',value:counts?.fees},{label:'শেয়ার রেকর্ড',value:counts?.shares},{label:'আয়–ব্যয় লেনদেন',value:counts?.transactions},{label:'কর্জে হাসানা রেকর্ড',value:counts?.loans}].map((item) => <article key={item.label}><span>{item.label}</span><strong>{loading || item.value === undefined ? '…' : number(item.value)}</strong></article>)}</div><div className="settings-info-strip"><ShieldCheck size={17} /><span>সময় অঞ্চল: বাংলাদেশ (ঢাকা) · মুদ্রা: বাংলাদেশি টাকা (৳) · সদস্যের আর্থিক তথ্য ডেটাবেস নীতির মাধ্যমে সুরক্ষিত</span></div></section>
   </div>
 }
 

@@ -1,0 +1,48 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn()
+        && request.auth.token.email == 'swapnotoriapp@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+    function profile() { return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data; }
+    function isMember() { return signedIn() && profile().role == 'member'; }
+    function owns(memberId) { return isMember() && profile().member_id == memberId; }
+
+    match /profiles/{uid} {
+      allow read: if signedIn() && (uid == request.auth.uid || isAdmin());
+      allow create, update: if isAdmin() && uid == request.auth.uid
+        || signedIn() && uid == request.auth.uid
+          && request.resource.data.role == 'member'
+          && request.resource.data.phone == request.auth.token.phone_number
+          && exists(/databases/$(database)/documents/members/$(request.resource.data.member_id))
+          && get(/databases/$(database)/documents/members/$(request.resource.data.member_id)).data.mobile == request.auth.token.phone_number;
+      allow delete: if isAdmin();
+    }
+
+    match /members/{memberId} {
+      allow read: if isAdmin() || signedIn() && resource.data.mobile == request.auth.token.phone_number;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /messages/{messageId} {
+      allow read: if isAdmin() || owns(resource.data.member_id);
+      allow create: if isAdmin()
+        && request.resource.data.member_id is string
+        && exists(/databases/$(database)/documents/members/$(request.resource.data.member_id));
+      allow update: if isAdmin() || owns(resource.data.member_id)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if isAdmin();
+    }
+
+    match /{table}/{recordId} {
+      allow read: if isAdmin()
+        || table in ['monthly_savings', 'annual_fees', 'share_registry', 'qard_hasan_loans']
+          && owns(resource.data.member_id)
+        || table == 'notifications' && resource.data.visible_to_members == true && signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+  }
+}
