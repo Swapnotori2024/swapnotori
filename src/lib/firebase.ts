@@ -149,8 +149,16 @@ class QueryBuilder implements PromiseLike<Result> {
         if (this.table === 'notifications' && !filters.some((f) => f.field === 'visible_to_members')) filters.push({ field: 'visible_to_members', op: '==', value: true })
       }
       const constraints: QueryConstraint[] = filters.map((filter) => where(filter.field, filter.op as any, filter.value))
-      const snapshot = await getDocs(query(collection(db, this.table), ...constraints))
-      let rows = snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))
+      let rows: Record<string, unknown>[]
+      if (!admin && this.table === 'profiles') {
+        const requestedUid = filters.find((filter) => filter.field === 'id' && filter.op === '==')?.value
+        if (requestedUid !== user.uid) return { data: null, error: { message: 'You can only read your own account profile.' } }
+        const ownProfile = await getDoc(doc(db, 'profiles', user.uid))
+        rows = ownProfile.exists() ? [{ id: ownProfile.id, ...ownProfile.data() }] : []
+      } else {
+        const snapshot = await getDocs(query(collection(db, this.table), ...constraints))
+        rows = snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))
+      }
       for (const filter of filters) {
         if (filter.op === '==') rows = rows.filter((row) => (row as any)[filter.field] === filter.value)
         if (filter.op === '>=') rows = rows.filter((row) => String((row as any)[filter.field] ?? '') >= String(filter.value ?? ''))
