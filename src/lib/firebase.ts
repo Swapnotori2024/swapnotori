@@ -1,10 +1,9 @@
 import {
   createUserWithEmailAndPassword,
+  deleteUser,
   getAuth,
   onAuthStateChanged,
-  RecaptchaVerifier,
   sendPasswordResetEmail,
-  signInWithPhoneNumber,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -41,8 +40,6 @@ const app = firebaseConfigured ? initializeApp(firebaseConfig) : null
 const auth = app ? getAuth(app) : null
 const db = app ? getFirestore(app) : null
 const SUPER_ADMIN_EMAIL = 'swapnotoriapp@gmail.com'
-let phoneConfirmation: Awaited<ReturnType<typeof signInWithPhoneNumber>> | null = null
-let phoneVerifier: RecaptchaVerifier | null = null
 const now = () => new Date().toISOString()
 const normalizedPhone = (raw: string) => {
   const digits = raw.replace(/\D/g, '')
@@ -51,6 +48,8 @@ const normalizedPhone = (raw: string) => {
   if (digits.startsWith('1') && digits.length === 10) return `+880${digits}`
   return raw.startsWith('+') ? raw : `+${digits}`
 }
+const phoneKey = (raw: string) => normalizedPhone(raw).replace(/\D/g, '')
+const memberAuthEmail = (raw: string) => `member.${phoneKey(raw)}@members.swapnotori.app`
 
 export type FirebaseSession = { user: { id: string; email: string | null; phone_number: string | null; emailVerified: boolean; app_metadata: { provider: string } } }
 type Result = { data: any; error: { message: string; code?: string } | null; count?: number }
@@ -62,9 +61,9 @@ const sessionFor = (user: User | null): FirebaseSession | null => user ? ({ user
 async function ownMemberId() {
   if (memberIdCache) return memberIdCache
   const user = auth?.currentUser
-  if (!user?.phoneNumber || !db) return null
-  const found = await getDocs(query(collection(db, 'members'), where('mobile', '==', user.phoneNumber)))
-  memberIdCache = found.docs[0]?.id ?? null
+  if (!user || !db) return null
+  const profile = await getDoc(doc(db, 'profiles', user.uid))
+  memberIdCache = typeof profile.data()?.member_id === 'string' ? profile.data()!.member_id : null
   return memberIdCache
 }
 
@@ -75,9 +74,12 @@ async function syncProfile(user: User | null) {
     await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, email: SUPER_ADMIN_EMAIL, role: 'super_admin', updated_at: now() }, { merge: true })
     return
   }
-  if (user.phoneNumber) {
-    const memberId = await ownMemberId()
-    if (memberId) await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, phone: user.phoneNumber, member_id: memberId, role: 'member', updated_at: now() }, { merge: true })
+  if (user.email?.startsWith('member.') && user.email.endsWith('@members.swapnotori.app')) {
+    const key = user.email.slice('member.'.length, -'@members.swapnotori.app'.length)
+    const access = await getDoc(doc(db, 'member_phone_index', key))
+    if (access.exists() && access.data().auth_email === user.email && access.data().status !== 'inactive') {
+      await setDoc(doc(db, 'profiles', user.uid), { id: user.uid, phone: access.data().phone, phone_key: key, member_id: access.data().member_id, role: 'member', updated_at: now() }, { merge: true })
+    }
   }
 }
 
@@ -136,8 +138,9 @@ class QueryBuilder implements PromiseLike<Result> {
       const filters = [...this.filters]
       if (!admin) {
         if (this.table === 'members') {
-          if (!user.phoneNumber) return { data: null, error: { message: 'Member access requires a verified phone number.' } }
-          if (!filters.some((f) => f.field === 'mobile')) filters.push({ field: 'mobile', op: '==', value: user.phoneNumber })
+          const memberId = await ownMemberId()
+          if (!memberId) return { data: null, error: { message: 'এই account কোনো অনুমোদিত সদস্যের সাথে যুক্ত নয়।' } }
+          if (!filters.some((f) => f.field === 'id')) filters.push({ field: 'id', op: '==', value: memberId })
         } else if (['monthly_savings', 'annual_fees', 'share_registry', 'qard_hasan_loans', 'messages'].includes(this.table)) {
           const memberId = await ownMemberId()
           if (!memberId) return { data: null, error: { message: 'This phone number is not linked to a member.' } }
@@ -172,7 +175,25 @@ class QueryBuilder implements PromiseLike<Result> {
         for (const row of page) {
           const reference = doc(db, this.table, String((row as any).id))
           if (this.mode === 'delete') batch.delete(reference)
-          else batch.update(reference, { ...this.values as object, updated_at: now() } as any)
+          else {
+            const patch = { ...this.values as object, updated_at: now() } as Record<string, any>
+            if (this.table === 'members') {
+              const oldKey = phoneKey(String((row as any).mobile ?? ''))
+              const nextPhone = normalizedPhone(String(patch.mobile ?? (row as any).mobile ?? ''))
+              const nextKey = phoneKey(nextPhone)
+              if (!nextKey) throw new Error('সদস্যের ফোন নম্বর দিতে হবে।')
+              patch.mobile = nextPhone
+              const nextIndex = await getDoc(doc(db, 'member_phone_index', nextKey))
+              if (nextIndex.exists() && nextIndex.data().member_id !== String((row as any).id)) throw new Error('এই ফোন নম্বর অন্য সদস্যের সাথে যুক্ত আছে।')
+              if (oldKey !== nextKey) {
+                batch.delete(doc(db, 'member_phone_index', oldKey))
+                const oldProfiles = await getDocs(query(collection(db, 'profiles'), where('phone_key', '==', oldKey)))
+                for (const oldProfile of oldProfiles.docs) batch.delete(oldProfile.ref)
+              }
+              batch.set(doc(db, 'member_phone_index', nextKey), { member_id: String((row as any).id), phone: nextPhone, auth_email: memberAuthEmail(nextPhone), status: patch.status ?? (row as any).status ?? 'active', updated_at: now() })
+            }
+            batch.update(reference, patch as any)
+          }
         }
         await batch.commit()
       }
@@ -211,6 +232,12 @@ class QueryBuilder implements PromiseLike<Result> {
           const key = String(data[this.upsertKey] ?? id)
           await setDoc(doc(db!, this.table, key), data, { merge: true })
           data.id = key
+        } else if (this.table === 'members') {
+          const key = phoneKey(String(data.mobile ?? ''))
+          const batch = writeBatch(db!)
+          batch.set(doc(db!, this.table, id), data)
+          batch.set(doc(db!, 'member_phone_index', key), { member_id: id, phone: data.mobile, auth_email: memberAuthEmail(String(data.mobile)), status: data.status ?? 'active', updated_at: now() })
+          await batch.commit()
         } else await setDoc(doc(db!, this.table, id), data)
         if (this.table === 'monthly_savings' || this.table === 'annual_fees') await this.postCollectionIncome(data, userId)
         if (this.table === 'share_registry' && data.payment_status === 'paid') await this.postPaidShare(data, userId)
@@ -269,6 +296,7 @@ async function rpc(name: string, args: Record<string, any>): Promise<Result> {
       if (!member.exists()) throw new Error('member not found')
       const collections = ['monthly_savings', 'annual_fees', 'share_registry', 'share_transfers', 'qard_hasan_loans', 'financial_transactions']
       const batches: ReturnType<typeof writeBatch>[] = [writeBatch(db)]
+      batches[0].delete(doc(db, 'member_phone_index', phoneKey(String(member.data().mobile ?? ''))))
       let batchIndex = 0, operationCount = 0
       const write = (ref: ReturnType<typeof doc>, patch: Record<string, unknown>) => {
         if (operationCount >= 450) { batches.push(writeBatch(db!)); batchIndex++ ; operationCount = 0 }
@@ -321,28 +349,30 @@ const authApi = {
     try { const result = await createUserWithEmailAndPassword(auth!, email.trim().toLowerCase(), password); await sendEmailVerification(result.user); await signOut(auth!); return { error: null } } catch (error) { return { error } }
   },
   async signInWithOAuth(_input?: unknown) { try { await signInWithPopup(auth!, new GoogleAuthProvider()); return { error: null } } catch (error) { return { error } } },
-  async sendPhoneCode(phone: string) {
+  async memberSignIn(phone: string, password: string) {
     try {
       if (!auth || !db) throw new Error('Firebase is not configured.')
-      const normalized = normalizedPhone(phone)
-      const matched = await getDocs(query(collection(db, 'members'), where('mobile', '==', normalized)))
-      if (matched.empty) throw new Error('এই ফোন নম্বরটি কোনো সক্রিয় সদস্যের সাথে মেলেনি। প্রশাসকের সাথে যোগাযোগ করুন।')
-      phoneVerifier?.clear()
-      phoneVerifier = new RecaptchaVerifier(auth, 'recaptcha-container', { size: 'normal' })
-      phoneConfirmation = await signInWithPhoneNumber(auth, normalized, phoneVerifier)
-      return { error: null }
-    } catch (error) { phoneVerifier?.clear(); phoneVerifier = null; const failure = error as { message?: string }; return { error: { message: failure.message ?? 'SMS যাচাইকরণ কোড পাঠানো যায়নি।' } } }
-  },
-  async verifyPhoneCode(code: string) {
-    try {
-      if (!phoneConfirmation) throw new Error('আগে ফোনে যাচাইকরণ কোড পাঠান।')
-      const result = await phoneConfirmation.confirm(code.trim())
+      const result = await signInWithEmailAndPassword(auth, memberAuthEmail(phone), password)
       await syncProfile(result.user)
-      phoneConfirmation = null
-      phoneVerifier?.clear(); phoneVerifier = null
-      if (!memberIdCache) { await signOut(auth!); throw new Error('এই ফোন নম্বরটি কোনো সদস্যের সাথে যুক্ত নয়।') }
+      const profile = await getDoc(doc(db, 'profiles', result.user.uid))
+      if (profile.data()?.role !== 'member' || !profile.data()?.member_id) { await signOut(auth); throw new Error('এই নম্বরটি প্রশাসকের সক্রিয় সদস্য তালিকায় নেই।') }
       return { error: null }
-    } catch (error) { const failure = error as { message?: string }; return { error: { message: failure.message ?? 'যাচাইকরণ কোড সঠিক নয়।' } } }
+    } catch (error) { const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/invalid-credential' ? 'ফোন নম্বর বা পাসওয়ার্ড সঠিক নয়।' : failure.message ?? 'লগইন করা যায়নি।' } } }
+  },
+  async memberSignUp(phone: string, password: string) {
+    try {
+      if (!auth || !db) throw new Error('Firebase is not configured.')
+      const normalized = normalizedPhone(phone), email = memberAuthEmail(normalized), key = phoneKey(normalized)
+      const result = await createUserWithEmailAndPassword(auth, email, password)
+      try {
+        const access = await getDoc(doc(db, 'member_phone_index', key))
+        if (!access.exists() || access.data().auth_email !== email || access.data().status === 'inactive') throw new Error('এই ফোন নম্বরটি Super Admin-এর সক্রিয় সদস্য তালিকায় নেই। আগে তাকে সদস্য হিসেবে যোগ করতে বলুন।')
+        await syncProfile(result.user)
+        const profile = await getDoc(doc(db, 'profiles', result.user.uid))
+        if (profile.data()?.role !== 'member') throw new Error('সদস্য account অনুমোদিত হয়নি। প্রশাসকের সাথে যোগাযোগ করুন।')
+      } catch (error) { await deleteUser(result.user); throw error }
+      return { error: null }
+    } catch (error) { const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/email-already-in-use' ? 'এই নম্বরের account আগে থেকেই আছে। লগইন করুন।' : failure.message ?? 'সদস্য account খোলা যায়নি।' } } }
   },
   async signInWithOtp(_input?: unknown) { return { error: { message: 'Email sign-in has been replaced with member phone verification.' } } },
   async resetPasswordForEmail(email: string, _options?: unknown) { try { await sendPasswordResetEmail(auth!, email.trim().toLowerCase()); return { error: null } } catch (error) { return { error } } },
