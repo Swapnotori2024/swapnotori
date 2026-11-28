@@ -155,6 +155,12 @@ class QueryBuilder implements PromiseLike<Result> {
         if (requestedUid !== user.uid) return { data: null, error: { message: 'You can only read your own account profile.' } }
         const ownProfile = await getDoc(doc(db, 'profiles', user.uid))
         rows = ownProfile.exists() ? [{ id: ownProfile.id, ...ownProfile.data() }] : []
+      } else if (!admin && this.table === 'members') {
+        const requestedMemberId = filters.find((filter) => filter.field === 'id' && filter.op === '==')?.value
+        const ownId = await ownMemberId()
+        if (!ownId || requestedMemberId !== ownId) return { data: null, error: { message: 'You can only read your own member record.' } }
+        const ownMember = await getDoc(doc(db, 'members', ownId))
+        rows = ownMember.exists() ? [{ id: ownMember.id, ...ownMember.data() }] : []
       } else {
         const snapshot = await getDocs(query(collection(db, this.table), ...constraints))
         rows = snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))
