@@ -24,6 +24,7 @@ const navigation: { label: string; icon: LucideIcon; section?: string; page: Tab
   { label: 'সেটিংস', icon: Settings, page: 'settings' },
 ]
 const fmt = (value: number) => `৳${new Intl.NumberFormat('bn-BD', { maximumFractionDigits: 0 }).format(value)}`
+const receiptKey = (value: string) => value.normalize('NFKD').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '')
 const logoUrl = `${import.meta.env.BASE_URL}icon.jpg`
 const authRedirectUrl = 'https://swapnotori2024.github.io/swapnotori/'
 const SUPER_ADMIN_EMAIL = 'swapnotoriapp@gmail.com'
@@ -507,10 +508,20 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     setSaving(true); setError('')
     const form = new FormData(formElement)
     const payload = Object.fromEntries(form.entries()) as Record<string, string>
-    const receiptNumber = page === 'monthly_savings' ? `SWT-MS-${crypto.randomUUID()}` : `SWT-AF-${crypto.randomUUID()}`
-    if (payload.member_id) { const chosen = members.find((m) => m.id === payload.member_id); if (!chosen) { setError('সদস্য বেছে নিন।'); setSaving(false); return } }
+    const selectedMember = payload.member_id ? members.find((m) => m.id === payload.member_id) : undefined
+    if (payload.member_id && !selectedMember) { setError('সদস্য বেছে নিন।'); setSaving(false); return }
     try {
       let result: { error: { message: string } | null }
+      let receiptNumber = ''
+      if (page === 'monthly_savings' && selectedMember) {
+        const existing = await withTimeout(firebaseDb.from('monthly_savings').select('id', { count: 'exact', head: true }).eq('member_id', selectedMember.id).eq('collection_year', payload.collection_year).eq('collection_month', payload.collection_month))
+        if (existing.error) throw new Error('একই মাসের রসিদ নম্বর যাচাই করা যায়নি। আবার চেষ্টা করুন।')
+        receiptNumber = `MS-${receiptKey(selectedMember.member_id)}-${payload.collection_year}-${String(payload.collection_month).padStart(2, '0')}-${String((existing.count ?? 0) + 1).padStart(2, '0')}`
+      } else if (page === 'annual_fees' && selectedMember) {
+        const existing = await withTimeout(firebaseDb.from('annual_fees').select('id', { count: 'exact', head: true }).eq('member_id', selectedMember.id).eq('financial_year', payload.financial_year))
+        if (existing.error) throw new Error('একই অর্থবছরের রসিদ নম্বর যাচাই করা যায়নি। আবার চেষ্টা করুন।')
+        receiptNumber = `AF-${receiptKey(selectedMember.member_id)}-${receiptKey(payload.financial_year)}-${String((existing.count ?? 0) + 1).padStart(2, '0')}`
+      }
       if (page === 'financial_transactions') {
         const { transaction_type, ...fields } = payload
         const posted = await withTimeout(firebaseDb.rpc('post_financial_transaction', { payload: { ...fields, transaction_type, amount: Number(fields.amount), transaction_number: `SWT-TXN-${crypto.randomUUID()}` } }))
