@@ -153,7 +153,7 @@ export default function App() {
   }, [session])
 
   useEffect(() => {
-    if (role === 'member' && page !== 'dashboard' && page !== 'constitution') { setPage('dashboard'); setMenuOpen(false) }
+    if (role === 'member' && page !== 'dashboard' && page !== 'constitution' && page !== 'messages') { setPage('dashboard'); setMenuOpen(false) }
   }, [role, page])
 
   useEffect(() => {
@@ -390,32 +390,57 @@ type FormField = { key: string; label: string; type?: string; required?: boolean
 type DepositReceipt = { kind: 'monthly' | 'annual'; receiptNumber: string; memberName: string; memberNumber: string; amount: number; date: string; period: string; paymentMethod: string; reference: string }
 function makeReceiptImage(receipt: DepositReceipt): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    const canvas = document.createElement('canvas'); canvas.width = 1200; canvas.height = 700
+    const canvas = document.createElement('canvas'); canvas.width = 1400; canvas.height = 660
     const ctx = canvas.getContext('2d')
     if (!ctx) { reject(new Error('Receipt image is unavailable')); return }
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1200, 700); ctx.strokeStyle = '#164d40'; ctx.lineWidth = 10; ctx.strokeRect(22, 22, 1156, 656); ctx.strokeStyle = '#d9b65e'; ctx.lineWidth = 3; ctx.strokeRect(39, 39, 1122, 622)
     const finish = () => {
-      ctx.fillStyle = '#174d40'; ctx.textAlign = 'center'; ctx.font = 'bold 46px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('স্বপ্নতরী', 600, 100)
-      ctx.font = '24px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('লক্ষ্য সুদূরপ্রসারী', 600, 140); ctx.fillStyle = '#b38a32'; ctx.fillRect(90, 168, 1020, 2)
-      ctx.fillStyle = '#154b3e'; ctx.font = 'bold 34px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(receipt.kind === 'monthly' ? 'মাসিক সঞ্চয় জমার রসিদ' : 'বার্ষিক ফি জমার রসিদ', 600, 225)
-      ctx.textAlign = 'left'; ctx.fillStyle = '#5b7068'; ctx.font = '22px Bornomala, "Noto Sans Bengali", sans-serif'
-      const lines: [string,string][] = [['রসিদ নম্বর',receipt.receiptNumber],['সদস্যের নাম',receipt.memberName],['সদস্য নম্বর',receipt.memberNumber],['জমার সময়কাল',receipt.period],['জমার তারিখ',prettyDate(receipt.date)],['পরিশোধ পদ্ধতি',receipt.paymentMethod || '—'],['রেফারেন্স',receipt.reference || '—']]
-      lines.forEach(([label,value],i) => { const y=292+i*46; ctx.fillText(label,120,y); ctx.fillStyle='#263d35'; ctx.fillText(value,390,y); ctx.fillStyle='#5b7068' })
-      ctx.textAlign='right'; ctx.fillStyle='#154b3e'; ctx.font='bold 40px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(`মোট জমা: ${fmt(receipt.amount)}`,1080,610)
-      ctx.textAlign='left'; ctx.fillStyle='#809188'; ctx.font='18px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('এটি জমা সংরক্ষণের জন্য তৈরি ডিজিটাল রসিদ।',120,625)
+      const bg = ctx.createLinearGradient(0, 0, 1400, 660); bg.addColorStop(0, '#fbf9ee'); bg.addColorStop(.5, '#fffef9'); bg.addColorStop(1, '#eef6ef')
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, 1400, 660)
+      ctx.strokeStyle = '#164f40'; ctx.lineWidth = 10; ctx.strokeRect(20, 20, 1360, 620)
+      ctx.strokeStyle = '#c9a44e'; ctx.lineWidth = 3; ctx.strokeRect(37, 37, 1326, 586)
+      ctx.strokeStyle = '#d7c487'; ctx.lineWidth = 1; ctx.strokeRect(48, 48, 1304, 564)
+      for (const [x, y] of [[64,64], [1336,64], [64,596], [1336,596]]) { ctx.beginPath(); ctx.arc(x,y,9,0,Math.PI*2); ctx.fillStyle='#c6a24d'; ctx.fill() }
+      if (logo.complete && logo.naturalWidth) ctx.drawImage(logo, 78, 76, 86, 86)
+      ctx.textAlign = 'left'; ctx.fillStyle = '#174e40'; ctx.font = 'bold 38px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('স্বপ্নতরী', 180, 113)
+      ctx.fillStyle = '#6c8075'; ctx.font = '20px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('লক্ষ্য সুদূরপ্রসারী', 182, 145)
+      ctx.textAlign = 'right'; ctx.fillStyle = '#9b7a30'; ctx.font = 'bold 21px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(receipt.kind === 'monthly' ? 'মাসিক সঞ্চয় জমার রসিদ' : 'বার্ষিক ফি জমার রসিদ', 1310, 91)
+      ctx.fillStyle = '#536b5f'; ctx.font = '18px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(`রসিদ নং  ${receipt.receiptNumber}`, 1310, 128)
+      ctx.strokeStyle='#d3bf7d'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(78,180); ctx.lineTo(1322,180); ctx.stroke()
+      ctx.textAlign='left'; ctx.fillStyle='#73857a'; ctx.font='18px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('প্রাপক / সদস্য', 82, 226)
+      ctx.fillStyle='#244c3d'; ctx.font='bold 29px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(receipt.memberName.slice(0,42), 82, 268)
+      ctx.fillStyle='#74867b'; ctx.font='18px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(`সদস্য নম্বর  ${receipt.memberNumber}     ·     সময়কাল  ${receipt.period}`, 82, 305)
+      ctx.fillStyle='#74867b'; ctx.font='17px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('পরিশোধের পরিমাণ', 82, 366)
+      ctx.fillStyle='#174f40'; ctx.font='bold 49px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(fmt(receipt.amount), 82, 426)
+      ctx.fillStyle='#78877d'; ctx.font='17px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(`পদ্ধতি: ${receipt.paymentMethod || '—'}${receipt.reference ? `    ·    রেফারেন্স: ${receipt.reference}` : ''}`, 82, 468)
+      ctx.fillStyle='#f8f5e8'; ctx.fillRect(1000,205,310,126); ctx.strokeStyle='#c9a44e'; ctx.lineWidth=2; ctx.strokeRect(1000,205,310,126)
+      ctx.fillStyle='#8a753e'; ctx.font='17px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('তারিখ',1025,239)
+      ctx.fillStyle='#254d3d'; ctx.font='bold 24px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText(prettyDate(receipt.date),1025,281)
+      ctx.strokeStyle='#aeb9a9'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(1010,514); ctx.lineTo(1300,514); ctx.stroke()
+      ctx.textAlign='center'; ctx.fillStyle='#7b887d'; ctx.font='16px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('অনুমোদিত স্বাক্ষর',1155,542)
+      ctx.textAlign='left'; ctx.fillStyle='#a28a4b'; ctx.font='15px Bornomala, "Noto Sans Bengali", sans-serif'; ctx.fillText('স্বপ্নতরী সমবায় · ডিজিটাল জমার রসিদ',82,570)
+      ctx.textAlign='right'; ctx.fillStyle='#74857a'; ctx.fillText('হিসাবে জমা সংরক্ষিত হয়েছে',1310,570)
       canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Receipt image could not be created')), 'image/png')
     }
-    const logo = new Image(); logo.onload=()=>{ctx.drawImage(logo,75,65,92,92);finish()}; logo.onerror=finish; logo.src=logoUrl
+    const logo = new Image(); logo.onload = finish; logo.onerror = finish; logo.src = logoUrl
   })
 }
 async function shareReceipt(receipt: DepositReceipt) {
-  const blob = await makeReceiptImage(receipt)
-  const file = new File([blob], `${receipt.receiptNumber}.png`, { type: 'image/png' })
   const message = `স্বপ্নতরী জমার রসিদ\n${receipt.memberName} (${receipt.memberNumber})\n${receipt.kind === 'monthly' ? 'মাসিক সঞ্চয়' : 'বার্ষিক ফি'}: ${fmt(receipt.amount)}\nরসিদ: ${receipt.receiptNumber}`
-  if (navigator.canShare?.({ files: [file] }) && navigator.share) await navigator.share({ files: [file], title: 'স্বপ্নতরী জমার রসিদ', text: message })
-  else { const link = document.createElement('a'); link.href=URL.createObjectURL(blob); link.download=file.name; link.click(); window.open(`https://wa.me/?text=${encodeURIComponent(message+'\nরসিদের ছবি ডাউনলোড করে এখানে যুক্ত করুন।')}`,'_blank','noopener,noreferrer') }
-}
-const membersField: FormField = { key: 'member_id', label: 'সদস্য', type: 'select', required: true }
+  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(`${message}\nরসিদের ছবিটি ডাউনলোড করে সংযুক্ত করুন।`)}`
+  const shareTab = window.open('about:blank', '_blank')
+  let blob: Blob
+  try { blob = await makeReceiptImage(receipt) } catch (error) { shareTab?.close(); throw error }
+  const file = new File([blob], `${receipt.receiptNumber}.png`, { type: 'image/png' })
+  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'স্বপ্নতরী জমার রসিদ', text: message }); shareTab?.close(); return { shared: true, whatsappUrl } }
+    catch (error) { if ((error as DOMException).name === 'AbortError') { shareTab?.close(); return { shared: false, cancelled: true, whatsappUrl } } }
+  }
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a'); link.href = objectUrl; link.download = file.name; document.body.appendChild(link); link.click(); link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000)
+  if (shareTab) shareTab.location.href = whatsappUrl
+  return { shared: false, whatsappUrl }
+}const membersField: FormField = { key: 'member_id', label: 'সদস্য', type: 'select', required: true }
 function ModulePage({ page, label, role, userId, email }: { page: string; label: string; role: string; userId: string; email: string }) {
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
   const [members, setMembers] = useState<{ id: string; member_id: string; full_name: string }[]>([])
@@ -429,6 +454,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const [pageIndex, setPageIndex] = useState(0)
   const [totalRows, setTotalRows] = useState(0)
   const [receipt, setReceipt] = useState<DepositReceipt | null>(null)
+  const [receiptShareFeedback, setReceiptShareFeedback] = useState<{ message: string; whatsappUrl?: string } | null>(null)
   const tablePages: TableKey[] = ['members', 'monthly_savings', 'annual_fees', 'share_registry', 'financial_transactions', 'investments', 'qard_hasan_loans']
   const fields: Partial<Record<TableKey, FormField[]>> = {
     members: [{ key: 'full_name', label: 'পূর্ণ নাম', required: true }, { key: 'father_name', label: 'পিতার নাম' }, { key: 'mother_name', label: 'মাতার নাম' }, { key: 'mobile', label: 'সদস্যের ফোন নম্বর', required: true }, { key: 'email', label: 'সদস্যের Gmail (login)', type: 'email', required: true }, { key: 'whatsapp', label: 'হোয়াটসঅ্যাপ নম্বর' }, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'joining_date', label: 'যোগদানের তারিখ', type: 'date', required: true }, { key: 'present_address', label: 'বর্তমান ঠিকানা' }, { key: 'permanent_address', label: 'স্থায়ী ঠিকানা' }, { key: 'notes', label: 'অতিরিক্ত তথ্য' }],
@@ -510,7 +536,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
       } else {
         if (page === 'monthly_savings' || page === 'annual_fees') {
           const member = members.find((m) => m.id === payload.member_id)
-          if (member) setReceipt({ kind: page === 'monthly_savings' ? 'monthly' : 'annual', receiptNumber, memberName: member.full_name, memberNumber: member.member_id, amount: Number(payload.amount), date: payload.payment_date, period: page === 'monthly_savings' ? `${monthName(Number(payload.collection_month))} ${payload.collection_year}` : payload.financial_year, paymentMethod: payload.payment_method || '', reference: payload.reference_number || '' })
+          if (member) { setReceiptShareFeedback(null); setReceipt({ kind: page === 'monthly_savings' ? 'monthly' : 'annual', receiptNumber, memberName: member.full_name, memberNumber: member.member_id, amount: Number(payload.amount), date: payload.payment_date, period: page === 'monthly_savings' ? `${monthName(Number(payload.collection_month))} ${payload.collection_year}` : payload.financial_year, paymentMethod: payload.payment_method || '', reference: payload.reference_number || '' }) }
         }
         setFormOpen(false); setEditing(null); formElement.reset(); setPageIndex(0); setSaving(false)
         void load(0).catch(() => setError('তথ্য সংরক্ষিত হয়েছে, তবে তালিকা আপডেট হয়নি। রিফ্রেশ করে দেখুন।'))
@@ -558,19 +584,15 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
       <div className="modal-backdrop receipt-backdrop">
         <section className="receipt-dialog">
           <div className="receipt-toolbar"><b>জমার রসিদ তৈরি হয়েছে</b><button className="close-modal" onClick={() => setReceipt(null)} aria-label="বন্ধ"><X size={18} /></button></div>
-          <article className="receipt-paper">
-            <div className="receipt-brand"><img src={logoUrl} alt="স্বপ্নতরী লোগো" /><div><h2>স্বপ্নতরী</h2><span>লক্ষ্য সুদূরপ্রসারী</span></div></div>
-            <div className="receipt-rule" />
-            <div className="receipt-title">{receipt.kind === 'monthly' ? 'মাসিক সঞ্চয় জমার রসিদ' : 'বার্ষিক ফি জমার রসিদ'}</div>
-            <div className="receipt-fields">
-              <span>রসিদ নম্বর</span><b>{receipt.receiptNumber}</b><span>সদস্যের নাম</span><b>{receipt.memberName}</b><span>সদস্য নম্বর</span><b>{receipt.memberNumber}</b><span>জমার সময়কাল</span><b>{receipt.period}</b><span>জমার তারিখ</span><b>{prettyDate(receipt.date)}</b><span>পরিশোধ পদ্ধতি</span><b>{receipt.paymentMethod || '—'}</b>
-              {receipt.reference && <><span>রেফারেন্স</span><b>{receipt.reference}</b></>}
-            </div>
-            <div className="receipt-total"><span>মোট জমা</span><strong>{fmt(receipt.amount)}</strong></div>
-            <div className="receipt-note">জমাটি প্রতিষ্ঠানের হিসাবে সংরক্ষিত হয়েছে। ধন্যবাদ।</div>
+          <article className="receipt-paper premium-cheque">
+            <div className="cheque-head"><div className="receipt-brand"><img src={logoUrl} alt="স্বপ্নতরী লোগো" /><div><h2>স্বপ্নতরী</h2><span>লক্ষ্য সুদূরপ্রসারী · সমবায়</span></div></div><div className="cheque-meta"><span>{receipt.kind === 'monthly' ? 'মাসিক সঞ্চয় জমার রসিদ' : 'বার্ষিক ফি জমার রসিদ'}</span><b>{receipt.receiptNumber}</b></div></div>
+            <div className="cheque-rule" />
+            <div className="cheque-pay-row"><div><span>প্রাপক / সদস্য</span><strong>{receipt.memberName}</strong></div><div className="cheque-date"><span>তারিখ</span><strong>{prettyDate(receipt.date)}</strong></div></div>
+            <div className="cheque-amount-row"><div className="cheque-member-details"><span>সদস্য নম্বর</span><b>{receipt.memberNumber}</b><span>সময়কাল</span><b>{receipt.period}</b><span>পরিশোধ পদ্ধতি</span><b>{receipt.paymentMethod || '—'}</b>{receipt.reference && <><span>রেফারেন্স</span><b>{receipt.reference}</b></>}</div><div className="cheque-amount"><span>জমার পরিমাণ</span><strong>{fmt(receipt.amount)}</strong></div></div>
+            <div className="cheque-footer"><span>হিসাবে জমা সংরক্ষিত হয়েছে · ডিজিটাল রসিদ</span><div><i />অনুমোদিত স্বাক্ষর</div></div>
           </article>
-          <div className="receipt-actions"><button className="secondary-button" onClick={() => window.print()}>প্রিন্ট / PDF</button><button className="primary-button" onClick={() => { void shareReceipt(receipt).catch(() => setError('রসিদ তৈরি হয়েছে, তবে শেয়ার মেনু খোলা যায়নি। প্রিন্ট/PDF ব্যবহার করুন।')) }}>WhatsApp-এ রসিদ পাঠান</button></div>
-          <p className="receipt-storage-note">রসিদটি এখানেই তৈরি; ছবি ডেটাবেসে আপলোড হবে না। WhatsApp শেয়ার মেনুতে অ্যাপ বেছে পাঠিয়ে দাও।</p>
+          <div className="receipt-actions"><button className="secondary-button" onClick={() => window.print()}>প্রিন্ট / PDF</button><button className="primary-button" onClick={() => { setReceiptShareFeedback(null); void shareReceipt(receipt).then((result) => { if (result.shared) setReceiptShareFeedback({ message: 'রসিদটি শেয়ার মেনুতে পাঠানো হয়েছে। সেখান থেকে WhatsApp বেছে নিন।' }); else if (!result.cancelled) setReceiptShareFeedback({ message: 'রসিদের ছবি ডাউনলোড হয়েছে। WhatsApp খুলে ছবিটি সংযুক্ত করুন।', whatsappUrl: result.whatsappUrl }) }).catch(() => setError('রসিদের ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।')) }}>WhatsApp-এ শেয়ার</button></div>
+          {receiptShareFeedback && <div className="notice success-notice receipt-share-feedback">{receiptShareFeedback.message} {receiptShareFeedback.whatsappUrl && <a href={receiptShareFeedback.whatsappUrl} target="_blank" rel="noreferrer">WhatsApp খুলুন</a>}</div>}
         </section>
       </div>
     )}
