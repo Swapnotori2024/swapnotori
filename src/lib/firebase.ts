@@ -193,7 +193,9 @@ class QueryBuilder implements PromiseLike<Result> {
           const reference = doc(db, this.table, String((row as any).id))
           if (this.mode === 'delete') batch.delete(reference)
           else {
-            const patch = { ...this.values as object, updated_at: now() } as Record<string, any>
+            const patch = this.table === 'messages' && memberReadUpdate
+              ? { ...this.values as object } as Record<string, any>
+              : { ...this.values as object, updated_at: now() } as Record<string, any>
             if (this.table === 'members') {
               const oldKey = emailKey(String((row as any).email ?? ''))
               const nextEmail = emailKey(String(patch.email ?? (row as any).email ?? ''))

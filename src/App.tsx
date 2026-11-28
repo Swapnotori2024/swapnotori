@@ -424,23 +424,31 @@ function makeReceiptImage(receipt: DepositReceipt): Promise<Blob> {
     const logo = new Image(); logo.onload = finish; logo.onerror = finish; logo.src = logoUrl
   })
 }
-async function shareReceipt(receipt: DepositReceipt) {
-  const message = `স্বপ্নতরী জমার রসিদ\n${receipt.memberName} (${receipt.memberNumber})\n${receipt.kind === 'monthly' ? 'মাসিক সঞ্চয়' : 'বার্ষিক ফি'}: ${fmt(receipt.amount)}\nরসিদ: ${receipt.receiptNumber}`
-  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(`${message}\nরসিদের ছবিটি ডাউনলোড করে সংযুক্ত করুন।`)}`
-  const shareTab = window.open('about:blank', '_blank')
-  let blob: Blob
-  try { blob = await makeReceiptImage(receipt) } catch (error) { shareTab?.close(); throw error }
-  const file = new File([blob], `${receipt.receiptNumber}.png`, { type: 'image/png' })
-  if (navigator.share && navigator.canShare?.({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: 'স্বপ্নতরী জমার রসিদ', text: message }); shareTab?.close(); return { shared: true, whatsappUrl } }
-    catch (error) { if ((error as DOMException).name === 'AbortError') { shareTab?.close(); return { shared: false, cancelled: true, whatsappUrl } } }
-  }
+function downloadReceiptImage(blob: Blob, fileName: string) {
   const objectUrl = URL.createObjectURL(blob)
-  const link = document.createElement('a'); link.href = objectUrl; link.download = file.name; document.body.appendChild(link); link.click(); link.remove()
+  const link = document.createElement('a'); link.href = objectUrl; link.download = fileName; document.body.appendChild(link); link.click(); link.remove()
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000)
-  if (shareTab) shareTab.location.href = whatsappUrl
-  return { shared: false, whatsappUrl }
-}const membersField: FormField = { key: 'member_id', label: 'সদস্য', type: 'select', required: true }
+}
+async function saveReceiptImage(receipt: DepositReceipt) {
+  const blob = await makeReceiptImage(receipt)
+  downloadReceiptImage(blob, `${receipt.receiptNumber}.png`)
+}
+async function shareReceipt(receipt: DepositReceipt): Promise<{ shared: true } | { shared: false; fallback: true } | { shared: false; cancelled: true }> {
+  const blob = await makeReceiptImage(receipt)
+  const file = new File([blob], `${receipt.receiptNumber}.png`, { type: 'image/png' })
+  if (!navigator.share || !navigator.canShare?.({ files: [file] })) {
+    downloadReceiptImage(blob, file.name)
+    return { shared: false, fallback: true }
+  }
+  try {
+    await navigator.share({ files: [file], title: 'স্বপ্নতরী জমার cheque' })
+    return { shared: true }
+  } catch (error) {
+    if ((error as DOMException).name === 'AbortError') return { shared: false, cancelled: true }
+    throw error
+  }
+}
+const membersField: FormField = { key: 'member_id', label: 'সদস্য', type: 'select', required: true }
 function ModulePage({ page, label, role, userId, email }: { page: string; label: string; role: string; userId: string; email: string }) {
   const [rows, setRows] = useState<Record<string, unknown>[]>([])
   const [members, setMembers] = useState<{ id: string; member_id: string; full_name: string }[]>([])
@@ -454,7 +462,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const [pageIndex, setPageIndex] = useState(0)
   const [totalRows, setTotalRows] = useState(0)
   const [receipt, setReceipt] = useState<DepositReceipt | null>(null)
-  const [receiptShareFeedback, setReceiptShareFeedback] = useState<{ message: string; whatsappUrl?: string } | null>(null)
+  const [receiptShareFeedback, setReceiptShareFeedback] = useState<{ message: string; showWhatsAppLink?: boolean } | null>(null)
   const tablePages: TableKey[] = ['members', 'monthly_savings', 'annual_fees', 'share_registry', 'financial_transactions', 'investments', 'qard_hasan_loans']
   const fields: Partial<Record<TableKey, FormField[]>> = {
     members: [{ key: 'full_name', label: 'পূর্ণ নাম', required: true }, { key: 'father_name', label: 'পিতার নাম' }, { key: 'mother_name', label: 'মাতার নাম' }, { key: 'mobile', label: 'সদস্যের ফোন নম্বর', required: true }, { key: 'email', label: 'সদস্যের Gmail (login)', type: 'email', required: true }, { key: 'whatsapp', label: 'হোয়াটসঅ্যাপ নম্বর' }, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'joining_date', label: 'যোগদানের তারিখ', type: 'date', required: true }, { key: 'present_address', label: 'বর্তমান ঠিকানা' }, { key: 'permanent_address', label: 'স্থায়ী ঠিকানা' }, { key: 'notes', label: 'অতিরিক্ত তথ্য' }],
@@ -591,8 +599,8 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
             <div className="cheque-amount-row"><div className="cheque-member-details"><span>সদস্য নম্বর</span><b>{receipt.memberNumber}</b><span>সময়কাল</span><b>{receipt.period}</b><span>পরিশোধ পদ্ধতি</span><b>{receipt.paymentMethod || '—'}</b>{receipt.reference && <><span>রেফারেন্স</span><b>{receipt.reference}</b></>}</div><div className="cheque-amount"><span>জমার পরিমাণ</span><strong>{fmt(receipt.amount)}</strong></div></div>
             <div className="cheque-footer"><span>হিসাবে জমা সংরক্ষিত হয়েছে · ডিজিটাল রসিদ</span><div><i />অনুমোদিত স্বাক্ষর</div></div>
           </article>
-          <div className="receipt-actions"><button className="secondary-button" onClick={() => window.print()}>প্রিন্ট / PDF</button><button className="primary-button" onClick={() => { setReceiptShareFeedback(null); void shareReceipt(receipt).then((result) => { if (result.shared) setReceiptShareFeedback({ message: 'রসিদটি শেয়ার মেনুতে পাঠানো হয়েছে। সেখান থেকে WhatsApp বেছে নিন।' }); else if (!result.cancelled) setReceiptShareFeedback({ message: 'রসিদের ছবি ডাউনলোড হয়েছে। WhatsApp খুলে ছবিটি সংযুক্ত করুন।', whatsappUrl: result.whatsappUrl }) }).catch(() => setError('রসিদের ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।')) }}>WhatsApp-এ শেয়ার</button></div>
-          {receiptShareFeedback && <div className="notice success-notice receipt-share-feedback">{receiptShareFeedback.message} {receiptShareFeedback.whatsappUrl && <a href={receiptShareFeedback.whatsappUrl} target="_blank" rel="noreferrer">WhatsApp খুলুন</a>}</div>}
+          <div className="receipt-actions"><button className="secondary-button" onClick={() => window.print()}>প্রিন্ট cheque</button><button className="secondary-button" onClick={() => { setReceiptShareFeedback(null); void saveReceiptImage(receipt).then(() => setReceiptShareFeedback({ message: 'cheque ছবিটি ফোনে সেভ হয়েছে।' })).catch(() => setError('cheque ছবিটি সেভ করা যায়নি। আবার চেষ্টা করুন।')) }}>ছবি সেভ</button><button className="primary-button" onClick={() => { setReceiptShareFeedback(null); void shareReceipt(receipt).then((result) => { if (result.shared) setReceiptShareFeedback({ message: 'cheque share menu-তে গেছে—WhatsApp বেছে Send করুন।' }); else if ('fallback' in result && result.fallback) setReceiptShareFeedback({ message: 'cheque ছবিটি সেভ হয়েছে। WhatsApp খুলে ছবিটি attach করে পাঠান।', showWhatsAppLink: true }) }).catch(() => setError('cheque ছবি তৈরি করা যায়নি। আবার চেষ্টা করুন।')) }}>WhatsApp-এ cheque পাঠান</button></div>
+          {receiptShareFeedback && <div className="notice success-notice receipt-share-feedback">{receiptShareFeedback.message} {receiptShareFeedback.showWhatsAppLink && <a href="https://wa.me/" target="_blank" rel="noreferrer">WhatsApp খুলুন</a>}</div>}
         </section>
       </div>
     )}
