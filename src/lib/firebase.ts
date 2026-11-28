@@ -346,7 +346,25 @@ const authApi = {
   async signOut() { try { await signOut(auth!); memberIdCache = null; return { error: null } } catch (error) { return { error } } },
   async signInWithPassword({ email, password }: { email: string; password: string }) {
     if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) return { error: { message: 'Only the super administrator can use email and password.' } }
-    try { const result = await signInWithEmailAndPassword(auth!, email.trim().toLowerCase(), password); if (!result.user.emailVerified) { await signOut(auth!); return { error: { message: 'Verify the super administrator email first.' } } }; return { data: result, error: null } } catch (error) { return { error } }
+    try {
+      const result = await signInWithEmailAndPassword(auth!, email.trim().toLowerCase(), password)
+      if (!result.user.emailVerified) {
+        await sendEmailVerification(result.user)
+        await signOut(auth!)
+        return { error: { message: 'এই Gmail-এ verification link পাঠানো হয়েছে। Inbox খুলে confirm করে আবার login করুন। Spam/Junk folder-ও দেখুন।' } }
+      }
+      return { data: result, error: null }
+    } catch (error) {
+      const code = (error as { code?: string }).code
+      const message = code === 'auth/invalid-credential' || code === 'auth/user-not-found' || code === 'auth/wrong-password'
+        ? 'Gmail অথবা password মিলছে না। Password ভুলে গেলে “পাসওয়ার্ড ভুলে গেছেন?” থেকে reset link নিন।'
+        : code === 'auth/operation-not-allowed'
+          ? 'Firebase Authentication-এ Email/Password sign-in চালু নেই। Firebase Console-এর Authentication settings দেখুন।'
+          : code === 'auth/too-many-requests'
+            ? 'অনেকবার চেষ্টা হয়েছে। কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।'
+            : 'Login সম্পন্ন হয়নি। Firebase Authentication account ও Email/Password setting যাচাই করুন।'
+      return { error: { message, code } }
+    }
   },
   async createAdminAccount(email: string, password: string) {
     if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) return { error: { message: 'Only the designated super administrator can create an account.' } }
@@ -386,7 +404,7 @@ const authApi = {
     } catch (error) { const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/email-already-in-use' ? 'এই Gmail-এর account আগে থেকেই আছে। লগইন করুন।' : failure.message ?? 'সদস্য account খোলা যায়নি।' } } }
   },
   async signInWithOtp(_input?: unknown) { return { error: { message: 'সদস্যরা আগে অনুমোদিত Gmail ও password দিয়ে account খুলে email verify করে প্রবেশ করবেন।' } } },
-  async resetPasswordForEmail(email: string, _options?: unknown) { try { await sendPasswordResetEmail(auth!, email.trim().toLowerCase()); return { error: null } } catch (error) { return { error } } },
+  async resetPasswordForEmail(email: string, options?: { redirectTo?: string }) { try { const actionCodeSettings = options?.redirectTo ? { url: options.redirectTo } : undefined; await sendPasswordResetEmail(auth!, email.trim().toLowerCase(), actionCodeSettings); return { error: null } } catch (error) { return { error } } },
   async updateUser({ password }: { password: string }) { try { await updatePassword(auth!.currentUser!, password); return { error: null } } catch (error) { return { error } } },
   async getUser() { const user = auth?.currentUser; return { data: { user: user ? { id: user.uid, email: user.email } : null }, error: null } },
 }

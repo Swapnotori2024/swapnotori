@@ -199,7 +199,7 @@ export default function App() {
     if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) { setError('সদস্যরা নিজেদের অনুমোদিত Gmail ও password দিয়ে প্রবেশ করবেন।'); return }
     setBusy(true); setError('')
     const { error: e } = await firebaseDb.auth.signInWithPassword({ email, password })
-    if (e) setError('লগইন হয়নি। ইমেইল ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন।')
+    if (e) setError(e.message ?? 'লগইন সম্পন্ন হয়নি। Gmail ও পাসওয়ার্ড যাচাই করে আবার চেষ্টা করুন।')
     setBusy(false)
   }
 
