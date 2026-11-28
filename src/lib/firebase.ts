@@ -368,7 +368,15 @@ const authApi = {
   },
   async createAdminAccount(email: string, password: string) {
     if (email.trim().toLowerCase() !== SUPER_ADMIN_EMAIL) return { error: { message: 'Only the designated super administrator can create an account.' } }
-    try { const result = await createUserWithEmailAndPassword(auth!, email.trim().toLowerCase(), password); await sendEmailVerification(result.user); await signOut(auth!); return { error: null } } catch (error) { return { error } }
+    try { const result = await createUserWithEmailAndPassword(auth!, email.trim().toLowerCase(), password); await sendEmailVerification(result.user); await signOut(auth!); return { error: null } } catch (error) {
+      const code = (error as { code?: string }).code
+      const message = code === 'auth/email-already-in-use'
+        ? 'এই Gmail-এর Super Admin account আগে থেকেই আছে। Login করুন বা password ভুলে গেলে reset link নিন।'
+        : code === 'auth/weak-password'
+          ? 'আরও শক্তিশালী password দিন (কমপক্ষে ৬ অক্ষর)।'
+          : 'Super Admin account তৈরি হয়নি। Email/Password Auth setting ও Gmail যাচাই করুন।'
+      return { error: { message, code } }
+    }
   },
   async signInWithOAuth(_input?: unknown) { try { await signInWithPopup(auth!, new GoogleAuthProvider()); return { error: null } } catch (error) { return { error } } },
   async memberSignIn(email: string, password: string) {
