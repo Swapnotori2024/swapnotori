@@ -236,6 +236,25 @@ class QueryBuilder implements PromiseLike<Result> {
     try {
       const inputs = Array.isArray(this.values) ? this.values : [this.values]
       const saved: Record<string, unknown>[] = []
+      if (this.table === 'monthly_savings' && inputs.length > 1) {
+        for (let offset = 0; offset < inputs.length; offset += 100) {
+          const batch = writeBatch(db)
+          const group = inputs.slice(offset, offset + 100)
+          for (const input of group) {
+            const data: Record<string, unknown> = { ...input, id: typeof input.id === 'string' ? input.id : crypto.randomUUID(), created_at: input.created_at ?? now(), updated_at: now() }
+            const amount = Number(data.amount)
+            if (!data.member_id || !Number.isFinite(amount) || amount <= 0 || !data.receipt_number || !data.payment_date) throw new Error('মাসিক সঞ্চয়ের তথ্য অসম্পূর্ণ বা ভুল।')
+            const transactionId = crypto.randomUUID()
+            batch.set(doc(db, 'monthly_savings', String(data.id)), data)
+            batch.set(doc(db, 'financial_transactions', transactionId), { id: transactionId, transaction_number: `SWT-COL-${data.id}`, transaction_date: data.payment_date, transaction_type: 'income', category: 'Monthly Savings', member_id: data.member_id, amount, description: 'Monthly Savings collection', reference_number: data.receipt_number, payment_method: data.payment_method ?? null, created_by: userId, created_at: now() })
+            batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: transactionId, account_code: 'CASH', debit: amount, credit: 0, created_at: now() })
+            batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: transactionId, account_code: 'INCOME:Monthly Savings', debit: 0, credit: amount, created_at: now() })
+            saved.push(data)
+          }
+          await batch.commit()
+        }
+        return { data: this.returning ? saved : null, error: null }
+      }
       for (const input of inputs) {
         const id = typeof input.id === 'string' ? input.id : crypto.randomUUID()
         const data: Record<string, unknown> = { ...input, id, created_at: input.created_at ?? now(), updated_at: now() }

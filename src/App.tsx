@@ -358,7 +358,7 @@ function MemberHistory({ title, rows, columns }: { title: string; rows: Record<s
 }
 
 function MessagesModule({ role, userId }: { role: string; userId: string }) {
-  const [members, setMembers] = useState<{ id: string; member_id: string; full_name: string }[]>([])
+  const [members, setMembers] = useState<{ id: string; member_id: string; full_name: string; share_number?: string }[]>([])
   const [messages, setMessages] = useState<Record<string, unknown>[]>([])
   const [memberId, setMemberId] = useState('')
   const [title, setTitle] = useState('')
@@ -476,6 +476,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const [totalRows, setTotalRows] = useState(0)
   const [receipt, setReceipt] = useState<DepositReceipt | null>(null)
   const [receiptShareFeedback, setReceiptShareFeedback] = useState('')
+  const [importFeedback, setImportFeedback] = useState('')
   const tablePages: TableKey[] = ['members', 'monthly_savings', 'annual_fees', 'share_registry', 'payment_accounts', 'financial_transactions', 'investments', 'qard_hasan_loans']
   const fields: Partial<Record<TableKey, FormField[]>> = {
     members: [{ key: 'full_name', label: 'পূর্ণ নাম', required: true }, { key: 'father_name', label: 'পিতার নাম' }, { key: 'mother_name', label: 'মাতার নাম' }, { key: 'mobile', label: 'সদস্যের ফোন নম্বর', required: true }, { key: 'email', label: 'সদস্যের Gmail (login)', type: 'email', required: true }, { key: 'whatsapp', label: 'হোয়াটসঅ্যাপ নম্বর' }, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'joining_date', label: 'যোগদানের তারিখ', type: 'date', required: true }, { key: 'present_address', label: 'বর্তমান ঠিকানা' }, { key: 'permanent_address', label: 'স্থায়ী ঠিকানা' }, { key: 'notes', label: 'অতিরিক্ত তথ্য' }],
@@ -518,8 +519,8 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     if (query.error) { setError('এই পাতার তথ্য আনা যায়নি। সংযোগ ঠিক করে আবার রিফ্রেশ করুন।'); setRows([]); setTotalRows(0) }
     else { setRows((query.data ?? []) as Record<string, unknown>[]); setTotalRows(query.count ?? 0) }
     if (['monthly_savings', 'annual_fees', 'share_registry'].includes(page)) {
-      const result = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name').order('member_number').range(from,to))
-      if (!result.error) setMembers((result.data ?? []) as { id: string; member_id: string; full_name: string }[])
+      const result = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name,share_number').order('member_number').range(from,to))
+      if (!result.error) setMembers((result.data ?? []) as { id: string; member_id: string; full_name: string; share_number?: string }[])
     }
     setLoading(false)
   }
@@ -532,6 +533,52 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const copyAccountNumber = async (value: string) => {
     try { await navigator.clipboard.writeText(value); setCopyFeedback('নম্বর কপি হয়েছে।') }
     catch { setCopyFeedback('কপি করা যায়নি—নম্বরটি চেপে ধরে কপি করুন।') }
+  }
+  const importMonthlySheet = async (file?: File) => {
+    if (!file || page !== 'monthly_savings' || role !== 'super_admin' || !firebaseDb) return
+    setSaving(true); setError(''); setImportFeedback('শিটের তথ্য যাচাই হচ্ছে…')
+    try {
+      const source = JSON.parse(await file.text()) as { row: number; cells: Record<string, string> }[]
+      const people = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name,share_number').range(from,to))
+      const current = await fetchAllRows((from,to) => firebaseDb!.from('monthly_savings').select('id,member_id,collection_month,collection_year').range(from,to))
+      if (people.error || current.error) throw new Error('সদস্য বা আগের জমার তালিকা যাচাই করা যায়নি।')
+      const byShare = new Map((people.data ?? []).map((m: any) => [String(m.share_number ?? '').replace(/\s/g, ''), m]))
+      const seen = new Set((current.data ?? []).map((r: any) => `${r.member_id}|${r.collection_year}|${r.collection_month}`))
+      const monthColumns = [{ column: 'D', month: 6, year: 2026 }, ...['E','F','G','H','I','J'].map((column, i) => ({ column, month: i + 7, year: 2025 })), ...['K','L','M','N','O'].map((column, i) => ({ column, month: i + 1, year: 2026 }))]
+      const imports: Record<string, unknown>[] = []
+      let unmatched = 0, invalid = 0, duplicates = 0
+      for (const row of source) {
+        const cells = row.cells ?? {}
+        if (!cells.C || !cells.B) continue
+        const member: any = byShare.get(String(cells.C).replace(/\s/g, ''))
+        if (!member) { unmatched++; continue }
+        for (const period of monthColumns) {
+          const raw = String(cells[period.column] ?? '').trim()
+          if (!raw) continue
+          const amount = Number(raw)
+          if (!Number.isFinite(amount) || amount <= 0) { invalid++; continue }
+          const key = `${member.id}|${period.year}|${period.month}`
+          if (seen.has(key)) { duplicates++; continue }
+          seen.add(key)
+          const fiscalYear = '2025/26'
+          const memberKey = receiptKey(String(member.member_id))
+          const monthLabel = String(period.month).padStart(2, '0')
+          const day = new Date(Date.UTC(period.year, period.month, 0)).getUTCDate()
+          imports.push({ member_id: member.id, amount, collection_month: period.month, collection_year: period.year, payment_date: `${period.year}-${monthLabel}-${String(day).padStart(2, '0')}`, payment_method: 'শিট আমদানি', reference_number: `শেয়ারভিত্তিক মাসিক ফি হিসাব ${fiscalYear}`, receipt_number: `MS-${memberKey}-2025-26-${monthLabel}-01`, created_by: userId })
+        }
+      }
+      if (unmatched || invalid) throw new Error(`শেয়ার নম্বর মেলেনি ${unmatched}টি, ভুল/অগ্রহণযোগ্য অঙ্ক ${invalid}টি। কিছুই যোগ করা হয়নি।`)
+      let saved = 0
+      for (let i = 0; i < imports.length; i += 20) {
+        const result = await firebaseDb.from('monthly_savings').insert(imports.slice(i, i + 20))
+        if (result.error) throw new Error(`সংরক্ষণে সমস্যা হয়েছে। ${saved}টি যোগ হয়েছে; বাকি অংশ যোগ হয়নি: ${result.error.message}`)
+        saved += Math.min(20, imports.length - i)
+        setImportFeedback(`মাসিক জমা যোগ হচ্ছে… ${saved}/${imports.length}`)
+      }
+      setImportFeedback(`সম্পন্ন: ${saved}টি নতুন জমা যোগ, ${duplicates}টি আগের জমা বাদ।`)
+      await load(0)
+    } catch (e) { setError((e as Error).message || 'শিট পড়া যায়নি।'); setImportFeedback('') }
+    finally { setSaving(false) }
   }
   const add = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); if (!firebaseDb || !currentFields) return
@@ -653,7 +700,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
         </section>
       </div>
     )}
-    <section className="panel records-panel"><div className="records-toolbar"><b>{label} তালিকা</b><input aria-label="সব রেকর্ডে খুঁজুন" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="সব রেকর্ডে খুঁজুন…" /><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr>{currentColumns.map((col) => <th key={col.key}>{col.label}</th>)}{role === 'super_admin' && <th>ব্যবস্থা</th>}</tr></thead><tbody>{visibleRows.map((row, index) => <tr key={String(row.id ?? index)}>{currentColumns.map((col) => <td key={col.key}>{page === 'monthly_savings' && col.key === 'collection_year' ? monthlyFiscalYear(row.collection_year, row.collection_month) : page === 'payment_accounts' && col.key === 'account_number' ? <span className="account-number-cell">{String(row.account_number ?? '')}<button type="button" className="account-copy-button" onClick={() => void copyAccountNumber(String(row.account_number ?? ''))}>কপি</button></span> : col.money ? fmt(Number(row[col.key] ?? 0)) : col.key === 'member_id' && page !== 'members' ? (members.find((m) => m.id === row.member_id)?.member_id ?? String(row[col.key] ?? '').slice(0,8)) : displayValue(col.key, row[col.key])}</td>)}{role === 'super_admin' && <td className="row-actions">{(page === 'members' || page === 'payment_accounts') && <button className="row-action row-edit" disabled={saving} onClick={() => { setEditing(row); setFormOpen(true) }}>সম্পাদনা</button>}{page === 'members' ? <button className="row-action row-delete" disabled={saving} onClick={() => void deleteMember(row)}>স্থায়ীভাবে মুছুন</button> : <button className="row-action row-delete" disabled={saving} onClick={() => void deleteRecord(row)} aria-label={`${String(row.id)} মুছুন`}><Trash2 size={14} /> মুছুন</button>}</td>}</tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !visibleRows.length && <div className="table-empty">{search ? 'এই খোঁজে কোনো রেকর্ড নেই।' : page === 'payment_accounts' ? 'এখনো কোনো পেমেন্ট অ্যাকাউন্ট যোগ করা হয়নি।' : 'এখনো কোনো তথ্য নেই। বাস্তব তথ্য যোগ হলে এখানে দেখা যাবে।'}</div>}</div><div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil(totalRows / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= totalRows || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div></section></>
+    <section className="panel records-panel"><div className="records-toolbar"><b>{label} তালিকা</b><input aria-label="সব রেকর্ডে খুঁজুন" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="সব রেকর্ডে খুঁজুন…" />{page === 'monthly_savings' && role === 'super_admin' && <label className="secondary-button" style={{ display: 'inline-flex', alignItems: 'center', cursor: saving ? 'wait' : 'pointer' }}>শিট আমদানি<input type="file" accept="application/json,.json" disabled={saving} hidden onChange={(event) => { void importMonthlySheet(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>}<button className="secondary-button" disabled={saving} onClick={() => void load()}>রিফ্রেশ</button></div>{importFeedback && <div className="notice success-notice">{importFeedback}</div>}{error && <div className="notice error-notice">{error}</div>}<div className="table-scroll"><table><thead><tr>{currentColumns.map((col) => <th key={col.key}>{col.label}</th>)}{role === 'super_admin' && <th>ব্যবস্থা</th>}</tr></thead><tbody>{visibleRows.map((row, index) => <tr key={String(row.id ?? index)}>{currentColumns.map((col) => <td key={col.key}>{page === 'monthly_savings' && col.key === 'collection_year' ? monthlyFiscalYear(row.collection_year, row.collection_month) : page === 'payment_accounts' && col.key === 'account_number' ? <span className="account-number-cell">{String(row.account_number ?? '')}<button type="button" className="account-copy-button" onClick={() => void copyAccountNumber(String(row.account_number ?? ''))}>কপি</button></span> : col.money ? fmt(Number(row[col.key] ?? 0)) : col.key === 'member_id' && page !== 'members' ? (members.find((m) => m.id === row.member_id)?.member_id ?? String(row[col.key] ?? '').slice(0,8)) : displayValue(col.key, row[col.key])}</td>)}{role === 'super_admin' && <td className="row-actions">{(page === 'members' || page === 'payment_accounts') && <button className="row-action row-edit" disabled={saving} onClick={() => { setEditing(row); setFormOpen(true) }}>সম্পাদনা</button>}{page === 'members' ? <button className="row-action row-delete" disabled={saving} onClick={() => void deleteMember(row)}>স্থায়ীভাবে মুছুন</button> : <button className="row-action row-delete" disabled={saving} onClick={() => void deleteRecord(row)} aria-label={`${String(row.id)} মুছুন`}><Trash2 size={14} /> মুছুন</button>}</td>}</tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !visibleRows.length && <div className="table-empty">{search ? 'এই খোঁজে কোনো রেকর্ড নেই।' : page === 'payment_accounts' ? 'এখনো কোনো পেমেন্ট অ্যাকাউন্ট যোগ করা হয়নি।' : 'এখনো কোনো তথ্য নেই। বাস্তব তথ্য যোগ হলে এখানে দেখা যাবে।'}</div>}</div><div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil(totalRows / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= totalRows || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div></section></>
 }
 
 function FundModule({ label }: { label: string }) {
@@ -690,7 +737,7 @@ function FundModule({ label }: { label: string }) {
     setSaving(false)
   }
   const total = rows.reduce((sum, row) => sum + Number(row.amount), 0)
-  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · তহবিল</div><h1>{label}</h1><p>আসল ledger-এ থাকা সব তহবিল বরাদ্দ ও লেনদেন</p></div><button className="primary-button" onClick={() => setFormOpen(true)}><Plus size={17} /> নতুন বরাদ্দ</button></div>{error && <div className="notice error-notice">{error}</div>}<article className="metric-card fund-total"><div className="metric-icon green"><HeartHandshake size={19} /></div><span className="metric-label">তালিকাভুক্ত মোট তহবিল বরাদ্দ</span><strong>{loading ? '…' : fmt(total)}</strong><span className="metric-foot">সব বাস্তব ledger রেকর্ডের যোগফল</span></article><section className="panel records-panel fund-records"><div className="records-toolbar"><b>তহবিলের লেনদেন</b><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div><div className="table-scroll"><table><thead><tr><th>লেনদেন নম্বর</th><th>খাত</th><th>বিবরণ</th><th>পরিমাণ</th><th>তারিখ</th><th>ব্যবস্থা</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_number}><td>{row.transaction_number}</td><td>খিদমতে খালক</td><td>{row.description}</td><td>{fmt(Number(row.amount))}</td><td>{prettyDate(row.transaction_date)}</td><td><button className="row-action row-delete" disabled={saving} onClick={() => void deleteFund(row)}><Trash2 size={14} /> মুছুন</button></td></tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !rows.length && <div className="table-empty">এখনো কোনো তহবিল বরাদ্দ নেই।</div>}</div></section>{formOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setFormOpen(false) }}><section className="entry-modal"><div className="modal-heading"><div><b>নতুন তহবিল বরাদ্দ</b><span>সংরক্ষণ করলে ledger-এ হিসাব তৈরি হবে</span></div><button className="close-modal" onClick={() => setFormOpen(false)} aria-label="বন্ধ"><X size={18} /></button></div><form className="entry-form" onSubmit={add}><div className="field-grid"><label>বরাদ্দের পরিমাণ<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>তারিখ<input name="transaction_date" type="date" required defaultValue={new Date().toISOString().slice(0,10)} /></label><label>বিবরণ<input name="description" required /></label><label>রেফারেন্স নম্বর<input name="reference_number" /></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setFormOpen(false)}>বাতিল</button><button className="primary-button" disabled={saving}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'বরাদ্দ সংরক্ষণ করুন'}</button></div></form></section></div>}</>
+  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · তহবিল</div><h1>{label}</h1><p>আসল ledger-এ থাকা সব তহবিল বরাদ্দ ও লেনদেন</p></div><button className="primary-button" onClick={() => setFormOpen(true)}><Plus size={17} /> নতুন বরাদ্দ</button></div>{error && <div className="notice error-notice">{error}</div>}<article className="metric-card fund-total"><div className="metric-icon green"><HeartHandshake size={19} /></div><span className="metric-label">তালিকাভুক্ত মোট তহবিল বরাদ্দ</span><strong>{loading ? '…' : fmt(total)}</strong><span className="metric-foot">সব বাস্তব ledger রেকর্ডের যোগফল</span></article><section className="panel records-panel fund-records"><div className="records-toolbar"><b>তহবিলের লেনদেন</b><button className="secondary-button" onClick={() => void load()}>রিফ্রেশ</button></div>{error && <div className="notice error-notice">{error}</div>}<div className="table-scroll"><table><thead><tr><th>লেনদেন নম্বর</th><th>খাত</th><th>বিবরণ</th><th>পরিমাণ</th><th>তারিখ</th><th>ব্যবস্থা</th></tr></thead><tbody>{rows.map((row) => <tr key={row.transaction_number}><td>{row.transaction_number}</td><td>খিদমতে খালক</td><td>{row.description}</td><td>{fmt(Number(row.amount))}</td><td>{prettyDate(row.transaction_date)}</td><td><button className="row-action row-delete" disabled={saving} onClick={() => void deleteFund(row)}><Trash2 size={14} /> মুছুন</button></td></tr>)}</tbody></table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !rows.length && <div className="table-empty">এখনো কোনো তহবিল বরাদ্দ নেই।</div>}</div></section>{formOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setFormOpen(false) }}><section className="entry-modal"><div className="modal-heading"><div><b>নতুন তহবিল বরাদ্দ</b><span>সংরক্ষণ করলে ledger-এ হিসাব তৈরি হবে</span></div><button className="close-modal" onClick={() => setFormOpen(false)} aria-label="বন্ধ"><X size={18} /></button></div><form className="entry-form" onSubmit={add}><div className="field-grid"><label>বরাদ্দের পরিমাণ<input name="amount" type="number" min="0.01" step="0.01" required /></label><label>তারিখ<input name="transaction_date" type="date" required defaultValue={new Date().toISOString().slice(0,10)} /></label><label>বিবরণ<input name="description" required /></label><label>রেফারেন্স নম্বর<input name="reference_number" /></label></div><div className="modal-actions"><button type="button" className="secondary-button" onClick={() => setFormOpen(false)}>বাতিল</button><button className="primary-button" disabled={saving}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'বরাদ্দ সংরক্ষণ করুন'}</button></div></form></section></div>}</>
 }
 
 function ReportModule({ label }: { label: string }) {
