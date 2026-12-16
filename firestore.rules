@@ -48,8 +48,9 @@ service cloud.firestore {
       allow create: if isAdmin()
         && request.resource.data.member_id is string
         && exists(/databases/$(database)/documents/members/$(request.resource.data.member_id));
-      allow update: if isAdmin() || owns(resource.data.member_id)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow update: if isAdmin() || (owns(resource.data.member_id)
+        && request.resource.data.read == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']));
       allow delete: if isAdmin();
     }
 

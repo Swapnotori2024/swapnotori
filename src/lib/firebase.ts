@@ -47,7 +47,7 @@ const normalizedPhone = (raw: string) => {
   if (digits.startsWith('8801') && digits.length === 13) return `+${digits}`
   if (digits.startsWith('01') && digits.length === 11) return `+88${digits}`
   if (digits.startsWith('1') && digits.length === 10) return `+880${digits}`
-  return raw.startsWith('+') ? raw : `+${digits}`
+  throw new Error('বাংলাদেশের ১১ অঙ্কের সঠিক মোবাইল নম্বর দিন।')
 }
 const emailKey = (raw: string) => raw.trim().toLowerCase()
 
@@ -202,6 +202,12 @@ class QueryBuilder implements PromiseLike<Result> {
             if (this.table === 'members') {
               const oldKey = emailKey(String((row as any).email ?? ''))
               const nextEmail = emailKey(String(patch.email ?? (row as any).email ?? ''))
+              if (typeof patch.mobile === 'string') {
+                const nextMobile = normalizedPhone(patch.mobile)
+                const duplicateMobile = await getDocs(query(collection(db, 'members'), where('mobile', '==', nextMobile)))
+                if (duplicateMobile.docs.some((entry) => entry.id !== String((row as any).id))) throw new Error('এই ফোন নম্বর অন্য সদস্যের সাথে যুক্ত আছে।')
+                patch.mobile = nextMobile
+              }
               if (!nextEmail.endsWith('@gmail.com')) throw new Error('সদস্যের একটি বৈধ Gmail address দিতে হবে।')
               if (nextEmail === SUPER_ADMIN_EMAIL) throw new Error('Super Admin Gmail সদস্যের জন্য ব্যবহার করা যাবে না।')
               const nextIndex = await getDoc(doc(db, 'member_email_index', nextEmail))
@@ -264,7 +270,19 @@ class QueryBuilder implements PromiseLike<Result> {
           if (!data.mobile) throw new Error('সদস্যের ফোন নম্বর দিতে হবে।')
           const existing = await getDocs(query(collection(db!, 'members'), where('mobile', '==', data.mobile)))
           if (existing.docs.some((entry) => entry.id !== id)) throw new Error('এই ফোন নম্বর অন্য সদস্যের সাথে যুক্ত আছে।')
-          if (!data.member_id) data.member_id = `SWT-${String((await getDocs(collection(db!, 'members'))).size + 1).padStart(3, '0')}`
+          const existingMembers = await getDocs(collection(db!, 'members'))
+          const existingMemberIds = new Set(existingMembers.docs.map((entry) => String(entry.data().member_id ?? '')))
+          if (!data.member_id) {
+            const highestNumber = Math.max(0, ...[...existingMemberIds].map((memberId) => Number(memberId.match(/^SWT-(\d+)$/)?.[1] ?? 0)))
+            let nextNumber = highestNumber + 1
+            data.member_id = `SWT-${String(nextNumber).padStart(3, '0')}`
+            while (existingMemberIds.has(String(data.member_id))) {
+              nextNumber++
+              data.member_id = `SWT-${String(nextNumber).padStart(3, '0')}`
+            }
+          } else if (existingMembers.docs.some((entry) => entry.id !== id && entry.data().member_id === data.member_id)) {
+            throw new Error('এই সদস্য নম্বরটি আগে থেকেই ব্যবহার হচ্ছে।')
+          }
           data.email = emailKey(String(data.email ?? ''))
           if (!String(data.email).endsWith('@gmail.com') || data.email === SUPER_ADMIN_EMAIL) throw new Error('সদস্যের জন্য আলাদা বৈধ Gmail দিতে হবে।')
           const byEmail = await getDocs(query(collection(db!, 'members'), where('email', '==', data.email)))
@@ -282,9 +300,26 @@ class QueryBuilder implements PromiseLike<Result> {
           batch.set(doc(db!, this.table, id), data)
           batch.set(doc(db!, 'member_email_index', key), { member_id: id, auth_email: key, status: data.status ?? 'active', updated_at: now() })
           await batch.commit()
+        } else if (this.table === 'monthly_savings' || this.table === 'annual_fees') {
+          const transactionId = crypto.randomUUID(), category = this.table === 'monthly_savings' ? 'Monthly Savings' : 'Annual Fees'
+          const amount = Number(data.amount)
+          if (!Number.isFinite(amount) || amount <= 0) throw new Error('জমার পরিমাণ শূন্যের বেশি হতে হবে।')
+          const batch = writeBatch(db!)
+          batch.set(doc(db!, this.table, id), data)
+          batch.set(doc(db!, 'financial_transactions', transactionId), { id: transactionId, transaction_number: `SWT-COL-${id}`, transaction_date: data.payment_date, transaction_type: 'income', category, member_id: data.member_id, amount, description: `${category} collection`, reference_number: data.receipt_number, payment_method: data.payment_method ?? null, created_by: userId, created_at: now() })
+          batch.set(doc(db!, 'ledger_entries', crypto.randomUUID()), { transaction_id: transactionId, account_code: 'CASH', debit: amount, credit: 0, created_at: now() })
+          batch.set(doc(db!, 'ledger_entries', crypto.randomUUID()), { transaction_id: transactionId, account_code: `INCOME:${category}`, debit: 0, credit: amount, created_at: now() })
+          await batch.commit()
+        } else if (this.table === 'share_registry' && data.payment_status === 'paid') {
+          const transactionId = crypto.randomUUID(), amount = Number(data.share_value)
+          if (!Number.isFinite(amount) || amount <= 0) throw new Error('শেয়ারের পরিমাণ শূন্যের বেশি হতে হবে।')
+          const batch = writeBatch(db!)
+          batch.set(doc(db!, this.table, id), data)
+          batch.set(doc(db!, 'financial_transactions', transactionId), { id: transactionId, transaction_number: `SWT-SHR-${id}`, transaction_date: data.issue_date, transaction_type: 'income', category: 'Share Capital', member_id: data.member_id, amount, description: 'Paid share issued', reference_number: data.share_number, created_by: userId, created_at: now() })
+          batch.set(doc(db!, 'ledger_entries', crypto.randomUUID()), { transaction_id: transactionId, account_code: 'CASH', debit: amount, credit: 0, created_at: now() })
+          batch.set(doc(db!, 'ledger_entries', crypto.randomUUID()), { transaction_id: transactionId, account_code: 'EQUITY:Share Capital', debit: 0, credit: amount, created_at: now() })
+          await batch.commit()
         } else await setDoc(doc(db!, this.table, id), data)
-        if (this.table === 'monthly_savings' || this.table === 'annual_fees') await this.postCollectionIncome(data, userId)
-        if (this.table === 'share_registry' && data.payment_status === 'paid') await this.postPaidShare(data, userId)
         saved.push(data)
       }
       return { data: this.returning ? saved : null, error: null }
@@ -294,32 +329,43 @@ class QueryBuilder implements PromiseLike<Result> {
     }
   }
 
-  private async postCollectionIncome(row: Record<string, unknown>, userId: string) {
-    if (!db) return
-    const id = crypto.randomUUID(), category = this.table === 'monthly_savings' ? 'Monthly Savings' : 'Annual Fees'
-    const amount = Number(row.amount)
-    const transaction = { id, transaction_number: `SWT-COL-${row.id}`, transaction_date: row.payment_date, transaction_type: 'income', category, member_id: row.member_id, amount, description: `${category} collection`, reference_number: row.receipt_number, payment_method: row.payment_method ?? null, created_by: userId, created_at: now() }
-    const batch = writeBatch(db)
-    batch.set(doc(db, 'financial_transactions', id), transaction)
-    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: 'CASH', debit: amount, credit: 0, created_at: now() })
-    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: `INCOME:${category}`, debit: 0, credit: amount, created_at: now() })
-    await batch.commit()
-  }
-
-  private async postPaidShare(row: Record<string, unknown>, userId: string) {
-    if (!db) return
-    const id = crypto.randomUUID(), amount = Number(row.share_value), category = 'Share Capital'
-    const batch = writeBatch(db)
-    batch.set(doc(db, 'financial_transactions', id), { id, transaction_number: `SWT-SHR-${row.id}`, transaction_date: row.issue_date, transaction_type: 'income', category, member_id: row.member_id, amount, description: 'Paid share issued', reference_number: row.share_number, created_by: userId, created_at: now() })
-    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: 'CASH', debit: amount, credit: 0, created_at: now() })
-    batch.set(doc(db, 'ledger_entries', crypto.randomUUID()), { transaction_id: id, account_code: 'EQUITY:Share Capital', debit: 0, credit: amount, created_at: now() })
-    await batch.commit()
-  }
 }
 
 async function rpc(name: string, args: Record<string, any>): Promise<Result> {
   if (!db || !isAdmin()) return { data: null, error: { message: 'Only the verified super administrator can perform this action.' } }
   try {
+    if (name === 'update_collection_record') {
+      const table = String(args.table), id = String(args.id), patch = args.patch as Record<string, unknown>
+      if (!['monthly_savings', 'annual_fees'].includes(table) || !id || !patch || !isAdmin()) throw new Error('এই জমার তথ্য সম্পাদনা করা যাচ্ছে না।')
+      const sourceRef = doc(db, table, id), source = await getDoc(sourceRef)
+      if (!source.exists()) throw new Error('রেকর্ডটি আর পাওয়া যাচ্ছে না। তালিকা রিফ্রেশ করুন।')
+      const nextAmount = Number(patch.amount)
+      if (!Number.isFinite(nextAmount) || nextAmount <= 0 || !patch.member_id || !patch.payment_date) throw new Error('সদস্য, সঠিক পরিমাণ ও তারিখ দিন।')
+      const nextRecord = { ...patch, amount: nextAmount, updated_at: now() }
+      const matches = await getDocs(query(collection(db, 'financial_transactions'), where('transaction_number', '==', `SWT-COL-${id}`)))
+      if (matches.size !== 1) throw new Error('এই জমার সঙ্গে যুক্ত একটিমাত্র ledger লেনদেন পাওয়া যায়নি। কোনো পরিবর্তন করা হয়নি।')
+      const batch = writeBatch(db)
+      batch.update(sourceRef, nextRecord)
+      for (const transactionDoc of matches.docs) {
+        batch.update(transactionDoc.ref, {
+          member_id: patch.member_id,
+          amount: nextAmount,
+          transaction_date: patch.payment_date,
+          reference_number: patch.receipt_number ?? source.data().receipt_number,
+          payment_method: patch.payment_method ?? null,
+          updated_at: now(),
+        })
+        const ledger = await getDocs(query(collection(db, 'ledger_entries'), where('transaction_id', '==', transactionDoc.id)))
+        const entries = ledger.docs.map((entry) => ({ ref: entry.ref, accountCode: String(entry.data().account_code ?? '') }))
+        if (entries.filter((entry) => entry.accountCode === 'CASH').length !== 1 || entries.filter((entry) => entry.accountCode.startsWith('INCOME:')).length !== 1) throw new Error('এই জমার debit/credit ledger জোড়া ঠিক নেই। কোনো পরিবর্তন করা হয়নি।')
+        for (const entry of entries) {
+          if (entry.accountCode === 'CASH') batch.update(entry.ref, { debit: nextAmount, credit: 0 })
+          else if (entry.accountCode.startsWith('INCOME:')) batch.update(entry.ref, { debit: 0, credit: nextAmount })
+        }
+      }
+      await batch.commit()
+      return { data: null, error: null }
+    }
     if (name === 'post_financial_transaction') {
       const user = auth!.currentUser!, payload = args.payload as Record<string, any>
       const amount = Number(payload.amount)
