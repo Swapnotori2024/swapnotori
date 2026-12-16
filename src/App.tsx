@@ -538,13 +538,25 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     if (!file || page !== 'monthly_savings' || role !== 'super_admin' || !firebaseDb) return
     setSaving(true); setError(''); setImportFeedback('শিটের তথ্য যাচাই হচ্ছে…')
     try {
-      const source = JSON.parse(await file.text()) as { row: number; cells: Record<string, string> }[]
+      const imported = JSON.parse(await file.text()) as { financialYear?: string; rows?: { row: number; cells: Record<string, string> }[] } | { row: number; cells: Record<string, string> }[]
+      const source = Array.isArray(imported) ? imported : imported.rows ?? []
+      const yearLabel = Array.isArray(imported) ? '2025/26' : String(imported.financialYear ?? '')
+      const fiscalStartYear = Number(yearLabel.match(/^(\d{4})\/\d{2}$/)?.[1])
+      if (!source.length || !Number.isInteger(fiscalStartYear)) throw new Error('শিটের অর্থবছর বা সারির তথ্য ঠিকভাবে পড়া যায়নি।')
       const people = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name,share_number').range(from,to))
       const current = await fetchAllRows((from,to) => firebaseDb!.from('monthly_savings').select('id,member_id,collection_month,collection_year').range(from,to))
       if (people.error || current.error) throw new Error('সদস্য বা আগের জমার তালিকা যাচাই করা যায়নি।')
-      const byShare = new Map((people.data ?? []).map((m: any) => [String(m.share_number ?? '').replace(/\s/g, ''), m]))
+      const byShare = new Map<string, any>()
+      const duplicateShares = new Set<string>()
+      for (const member of people.data ?? []) {
+        const share = String((member as any).share_number ?? '').replace(/\s/g, '')
+        if (!share) continue
+        if (byShare.has(share)) duplicateShares.add(share)
+        else byShare.set(share, member)
+      }
+      if (duplicateShares.size) throw new Error(`অ্যাপে ${duplicateShares.size}টি শেয়ার নম্বর একাধিক সদস্যের সঙ্গে মিলে গেছে। নিরাপত্তার জন্য কিছুই যোগ করা হয়নি।`)
       const seen = new Set((current.data ?? []).map((r: any) => `${r.member_id}|${r.collection_year}|${r.collection_month}`))
-      const monthColumns = [{ column: 'D', month: 6, year: 2026 }, ...['E','F','G','H','I','J'].map((column, i) => ({ column, month: i + 7, year: 2025 })), ...['K','L','M','N','O'].map((column, i) => ({ column, month: i + 1, year: 2026 }))]
+      const monthColumns = [{ column: 'D', month: 6, year: fiscalStartYear + 1 }, ...['E','F','G','H','I','J'].map((column, i) => ({ column, month: i + 7, year: fiscalStartYear })), ...['K','L','M','N','O'].map((column, i) => ({ column, month: i + 1, year: fiscalStartYear + 1 }))]
       const imports: Record<string, unknown>[] = []
       let unmatched = 0, invalid = 0, duplicates = 0
       for (const row of source) {
@@ -560,11 +572,11 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
           const key = `${member.id}|${period.year}|${period.month}`
           if (seen.has(key)) { duplicates++; continue }
           seen.add(key)
-          const fiscalYear = '2025/26'
+          const fiscalYear = yearLabel
           const memberKey = receiptKey(String(member.member_id))
           const monthLabel = String(period.month).padStart(2, '0')
           const day = new Date(Date.UTC(period.year, period.month, 0)).getUTCDate()
-          imports.push({ member_id: member.id, amount, collection_month: period.month, collection_year: period.year, payment_date: `${period.year}-${monthLabel}-${String(day).padStart(2, '0')}`, payment_method: 'শিট আমদানি', reference_number: `শেয়ারভিত্তিক মাসিক ফি হিসাব ${fiscalYear}`, receipt_number: `MS-${memberKey}-2025-26-${monthLabel}-01`, created_by: userId })
+          imports.push({ member_id: member.id, amount, collection_month: period.month, collection_year: period.year, payment_date: `${period.year}-${monthLabel}-${String(day).padStart(2, '0')}`, payment_method: 'শিট আমদানি', reference_number: `শেয়ারভিত্তিক মাসিক ফি হিসাব ${fiscalYear}`, receipt_number: `MS-${memberKey}-${yearLabel.replace('/', '-')}-${monthLabel}-01`, created_by: userId })
         }
       }
       if (unmatched) throw new Error(`শেয়ার নম্বর মেলেনি ${unmatched}টি। কিছুই যোগ করা হয়নি।`)
