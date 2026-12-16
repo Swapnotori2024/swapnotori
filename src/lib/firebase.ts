@@ -497,12 +497,22 @@ const authApi = {
       if (!auth || !db) throw new Error('Firebase is not configured.')
       const result = await signInWithEmailAndPassword(auth, emailKey(email), password)
       await reload(result.user)
-      if (!result.user.emailVerified) {
+      const key = emailKey(email)
+      let access
+      try { access = await getDoc(doc(db, 'member_email_index', key)) }
+      catch {
         await signOut(auth)
-        throw new Error('Gmail-এ পাঠানো verification email আগে confirm করুন।')
+        throw new Error('সুপার অ্যাডমিনের সদস্য তালিকায় এই Gmail যাচাই করা যায়নি। Gmail ঠিক আছে কি না নিশ্চিত করে আবার চেষ্টা করুন।')
       }
-      const key = emailKey(email), access = await getDoc(doc(db, 'member_email_index', key))
-      if (!access.exists() || access.data().auth_email !== result.user.email || access.data().status === 'inactive') { await signOut(auth); throw new Error('এই Gmail Super Admin-এর সক্রিয় সদস্য তালিকায় নেই।') }
+      if (!access.exists() || access.data().auth_email !== result.user.email || access.data().status === 'inactive') {
+        await signOut(auth)
+        throw new Error('এই Gmail সুপার অ্যাডমিনের সক্রিয় সদস্য তালিকায় নেই।')
+      }
+      if (!result.user.emailVerified) {
+        await sendEmailVerification(result.user)
+        await signOut(auth)
+        throw new Error('এই সদস্য Gmail অনুমোদিত। নতুন verification email পাঠানো হয়েছে—confirm করে আবার login করুন।')
+      }
       await syncProfile(result.user)
       const profile = await getDoc(doc(db, 'profiles', result.user.uid))
       if (profile.data()?.role !== 'member' || !profile.data()?.member_id) { await signOut(auth); throw new Error('এই Gmail-এর সদস্য account অনুমোদিত নয়।') }
@@ -516,11 +526,17 @@ const authApi = {
       if (!normalizedEmail.endsWith('@gmail.com') || normalizedEmail === SUPER_ADMIN_EMAIL) throw new Error('Super Admin-কে আগে দেওয়া নিজের Gmail address ব্যবহার করুন।')
       const result = await createUserWithEmailAndPassword(auth, normalizedEmail, password)
       try {
-        const access = await getDoc(doc(db, 'member_email_index', normalizedEmail))
+        let access
+        try { access = await getDoc(doc(db, 'member_email_index', normalizedEmail)) }
+        catch { throw new Error('এই Gmail অনুমোদিত সদস্য তালিকায় যাচাই করা যায়নি। Gmail ঠিক আছে কি না নিশ্চিত করে আবার চেষ্টা করুন।') }
         if (!access.exists() || access.data().auth_email !== normalizedEmail || access.data().status === 'inactive') throw new Error('এই Gmail Super Admin-এর সক্রিয় সদস্য তালিকায় নেই। আগে তাকে সদস্য হিসেবে যোগ করতে বলুন।')
         await sendEmailVerification(result.user)
         await signOut(auth)
-      } catch (error) { await deleteUser(result.user); throw error }
+      } catch (error) {
+        try { await deleteUser(result.user) }
+        catch { if (auth.currentUser?.uid === result.user.uid) await signOut(auth) }
+        throw error
+      }
       return { error: null }
     } catch (error) { const failure = error as { message?: string; code?: string }; return { error: { message: failure.code === 'auth/email-already-in-use' ? 'এই Gmail-এর account আগে থেকেই আছে। লগইন করুন।' : failure.message ?? 'সদস্য account খোলা যায়নি।' } } }
   },
