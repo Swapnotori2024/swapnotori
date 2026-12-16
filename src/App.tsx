@@ -567,7 +567,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
           imports.push({ member_id: member.id, amount, collection_month: period.month, collection_year: period.year, payment_date: `${period.year}-${monthLabel}-${String(day).padStart(2, '0')}`, payment_method: 'শিট আমদানি', reference_number: `শেয়ারভিত্তিক মাসিক ফি হিসাব ${fiscalYear}`, receipt_number: `MS-${memberKey}-2025-26-${monthLabel}-01`, created_by: userId })
         }
       }
-      if (unmatched || invalid) throw new Error(`শেয়ার নম্বর মেলেনি ${unmatched}টি, ভুল/অগ্রহণযোগ্য অঙ্ক ${invalid}টি। কিছুই যোগ করা হয়নি।`)
+      if (unmatched) throw new Error(`শেয়ার নম্বর মেলেনি ${unmatched}টি। কিছুই যোগ করা হয়নি।`)
       let saved = 0
       for (let i = 0; i < imports.length; i += 20) {
         const result = await firebaseDb.from('monthly_savings').insert(imports.slice(i, i + 20))
@@ -575,7 +575,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
         saved += Math.min(20, imports.length - i)
         setImportFeedback(`মাসিক জমা যোগ হচ্ছে… ${saved}/${imports.length}`)
       }
-      setImportFeedback(`সম্পন্ন: ${saved}টি নতুন জমা যোগ, ${duplicates}টি আগের জমা বাদ।`)
+      setImportFeedback(`সম্পন্ন: ${saved}টি নতুন জমা যোগ, ${duplicates}টি আগে ছিল বলে বাদ, ${invalid}টি ফাঁকা/লেখা অঙ্ক বাদ।`)
       await load(0)
     } catch (e) { setError((e as Error).message || 'শিট পড়া যায়নি।'); setImportFeedback('') }
     finally { setSaving(false) }
