@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import type { FormEvent } from 'react'
 import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BookOpen, BriefcaseBusiness, ChartNoAxesCombined, ChevronDown, CircleHelp, Download, FileChartColumn, HandCoins, HeartHandshake, Landmark, LayoutDashboard, LogOut, Menu, Plus, Settings, ShieldCheck, Trash2, Users, WalletCards, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -34,7 +34,9 @@ const dhakaDateParts = new Intl.DateTimeFormat('en-GB', { year: 'numeric', month
 const dhakaPart = (type: 'year' | 'month' | 'day') => dhakaDateParts.find((part) => part.type === type)?.value ?? ''
 const todayInDhaka = [dhakaPart('year'), dhakaPart('month'), dhakaPart('day')].join('-')
 const currentDhakaMonth = Number(dhakaPart('month'))
-const monthName = (n: number) => new Intl.DateTimeFormat('bn-BD', { month: 'short', timeZone: 'Asia/Dhaka' }).format(new Date(2026, n - 1, 1))
+const monthName = (n: number) => Number.isInteger(n) && n >= 1 && n <= 12
+  ? new Intl.DateTimeFormat('bn-BD', { month: 'short', timeZone: 'Asia/Dhaka' }).format(new Date(2026, n - 1, 1))
+  : '—'
 const fiscalMonths = [...Array.from({ length: 7 }, (_, i) => i + 6), ...Array.from({ length: 5 }, (_, i) => i + 1)]
 const monthSerial = (month: unknown) => (Number(month) + 6) % 12
 const fiscalStartYearFor = (year: number, month: number) => month >= 6 ? year : year - 1
@@ -59,7 +61,39 @@ const orderedMonthlyRows = (rows: Record<string, unknown>[]) => rows.slice().sor
   const yearDiff = Number(monthlyFiscalYear(b.collection_year, b.collection_month).slice(0, 4)) - Number(monthlyFiscalYear(a.collection_year, a.collection_month).slice(0, 4))
   return yearDiff || monthSerial(a.collection_month) - monthSerial(b.collection_month)
 })
-const prettyDate = (date: string) => new Intl.DateTimeFormat('bn-BD', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Dhaka' }).format(new Date(`${date.slice(0, 10)}T00:00:00+06:00`))
+const dateFormatter = new Intl.DateTimeFormat('bn-BD', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Dhaka' })
+const prettyDate = (date: unknown) => {
+  if (typeof date !== 'string') return '—'
+  const match = date.trim().match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!match) return '—'
+  const [, year, month, day] = match
+  const check = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)))
+  if (check.getUTCFullYear() !== Number(year) || check.getUTCMonth() !== Number(month) - 1 || check.getUTCDate() !== Number(day)) return '—'
+  return dateFormatter.format(new Date(`${year}-${month}-${day}T00:00:00+06:00`))
+}
+
+type PageErrorBoundaryProps = { children: ReactNode; onGoHome: () => void }
+type PageErrorBoundaryState = { hasError: boolean }
+class PageErrorBoundary extends Component<PageErrorBoundaryProps, PageErrorBoundaryState> {
+  state: PageErrorBoundaryState = { hasError: false }
+
+  static getDerivedStateFromError(): PageErrorBoundaryState { return { hasError: true } }
+
+  componentDidCatch(_error: Error, _info: ErrorInfo) {}
+
+  render() {
+    if (this.state.hasError) return <section className="panel page-error-boundary" role="alert">
+      <div className="chart-mark"><ShieldCheck size={23} /></div>
+      <h2>এই পাতাটি এখন দেখানো যাচ্ছে না</h2>
+      <p>তথ্য বা সংযোগে সাময়িক সমস্যা হতে পারে। আবার চেষ্টা করুন অথবা ড্যাশবোর্ডে ফিরে যান।</p>
+      <div className="page-error-actions">
+        <button className="secondary-button" onClick={() => this.setState({ hasError: false })}>আবার চেষ্টা করুন</button>
+        <button className="primary-button" onClick={this.props.onGoHome}>ড্যাশবোর্ডে ফিরুন</button>
+      </div>
+    </section>
+    return this.props.children
+  }
+}
 async function fetchAllRows<T = Record<string, any>>(fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
   const rows: T[] = []
   for (let from = 0; ; from += 1000) {
@@ -296,6 +330,7 @@ export default function App() {
     <main className="main-content">
       <header className="topbar"><button className="mobile-menu" onClick={() => setMenuOpen(true)} aria-label="মেনু খুলুন"><Menu size={21} /></button><div className="breadcrumb"><span>স্বপ্নতরী</span><b>/</b><strong>{selected?.label ?? 'ড্যাশবোর্ড'}</strong></div><div className="top-actions"><span className="top-date">{dateBn}</span><span className="icon-button" aria-label="নোটিশ"><Bell size={18} /></span><span className="avatar">{session.user.email?.slice(0, 1).toUpperCase() ?? 'স'}</span><div className="user-meta"><b>{session.user.email}</b><span>{role === 'super_admin' ? 'সুপার অ্যাডমিন' : 'সদস্য'}</span></div><ChevronDown size={15} className="muted-icon" /></div></header>
       <section className="page-body">
+        <PageErrorBoundary key={page} onGoHome={() => setPage('dashboard')}>
         {installPrompt && <div className="install-banner"><div><b>ফোনে স্বপ্নতরী ইনস্টল করুন</b><span>হোম স্ক্রিনে অ্যাপ আইকনসহ ব্যবহার করুন</span></div><button className="secondary-button" onClick={() => void installApp()}><Download size={16} /> ইনস্টল</button></div>}
         {page === 'dashboard' ? <><div className="welcome-row"><div><div className="eyebrow">আসসালামু আলাইকুম</div><h1>{role === 'super_admin' ? 'প্রতিষ্ঠানের সারসংক্ষেপ' : 'আপনার ব্যক্তিগত হিসাব'}</h1><p>স্বপ্নতরীর আর্থিক কার্যক্রমের এক নজরে চিত্র।</p></div>{role === 'super_admin' ? <button className="primary-button" onClick={() => setPage('members')}><Plus size={17} /> নতুন সদস্য</button> : <button className="secondary-button" onClick={() => setPage('payment_accounts')}><Landmark size={16} /> পেমেন্ট অ্যাকাউন্ট দেখুন</button>}</div>
           {error && <div className="notice error-notice">{error}</div>}
@@ -305,6 +340,7 @@ export default function App() {
             <div className="integrity-note"><ShieldCheck size={18} /><span><b>হিসাবের নির্ভরযোগ্যতা</b> — এখানে কোনো নমুনা বা কল্পিত আর্থিক তথ্য দেখানো হয় না। নতুন তথ্য ডেটাবেসে যোগ হলে সারসংক্ষেপ আপডেট হবে।</span></div>
           </> : <MemberNotice />}</> : <ModulePage page={page} label={selected?.label ?? ''} role={role} userId={session.user.id} email={session.user.email ?? ''} />}
         <footer>© ২০২৬ স্বপ্নতরী <span>আজকের সঞ্চয়, আগামী দিনের পুঁজি।</span><span className="help-label"><CircleHelp size={16} /> সহায়তা</span></footer>
+        </PageErrorBoundary>
       </section>
     </main>
   </div>
@@ -488,6 +524,9 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   const [importFeedback, setImportFeedback] = useState('')
   const [memberLedger, setMemberLedger] = useState<{ member: { id: string; member_id: string; full_name: string }; rows: Record<string, unknown>[] } | null>(null)
   const [ledgerLoading, setLedgerLoading] = useState(false)
+  const loadSequence = useRef(0)
+  const activePage = useRef(page)
+  activePage.current = page
   const tablePages: TableKey[] = ['members', 'monthly_savings', 'annual_fees', 'share_registry', 'payment_accounts', 'financial_transactions', 'investments', 'qard_hasan_loans']
   const fields: Partial<Record<TableKey, FormField[]>> = {
     members: [{ key: 'full_name', label: 'পূর্ণ নাম', required: true }, { key: 'father_name', label: 'পিতার নাম' }, { key: 'mother_name', label: 'মাতার নাম' }, { key: 'mobile', label: 'সদস্যের ফোন নম্বর', required: true }, { key: 'email', label: 'সদস্যের Gmail (login)', type: 'email', required: true }, { key: 'whatsapp', label: 'হোয়াটসঅ্যাপ নম্বর' }, { key: 'share_number', label: 'শেয়ার নম্বর', required: true }, { key: 'joining_date', label: 'যোগদানের তারিখ', type: 'date', required: true }, { key: 'present_address', label: 'বর্তমান ঠিকানা' }, { key: 'permanent_address', label: 'স্থায়ী ঠিকানা' }, { key: 'notes', label: 'অতিরিক্ত তথ্য' }],
@@ -520,40 +559,52 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     qard_hasan_loans: ['notes','status'],
   }
   const load = async (targetPage = pageIndex) => {
-    if (!firebaseDb || !tablePages.includes(page as TableKey)) { setLoading(false); return }
+    const requestId = ++loadSequence.current
+    const requestedPage = page
+    const isCurrentRequest = () => loadSequence.current === requestId && activePage.current === requestedPage
+    if (!firebaseDb || !tablePages.includes(requestedPage as TableKey)) { setLoading(false); return }
     setLoading(true); setError('')
-    const term = searchQuery.trim().toLowerCase()
-    if (page === 'monthly_savings' || page === 'annual_fees') {
-      const table = page
-      const [entries, people] = await Promise.all([
-        fetchAllRows((from, to) => firebaseDb!.from(table).select('*').order('created_at', { ascending: false }).range(from, to)),
-        fetchAllRows((from, to) => firebaseDb!.from('members').select('id,member_id,full_name,share_number').order('member_number').range(from, to)),
-      ])
-      if (entries.error || people.error) { setError('জমা বা সদস্যের সম্পূর্ণ তালিকা আনা যায়নি। রিফ্রেশ করে আবার চেষ্টা করুন।'); setRows([]); setMembers([]); setTotalRows(0); setLoading(false); return }
-      const memberRows = (people.data ?? []) as { id: string; member_id: string; full_name: string; share_number?: string }[]
-      const memberById = new Map(memberRows.map((member) => [member.id, member]))
-      const allEntries = (entries.data ?? []) as Record<string, unknown>[]
-      const filtered = term ? allEntries.filter((row) => {
-        const member = memberById.get(String(row.member_id ?? ''))
-        return [member?.full_name, member?.member_id, ...Object.values(row)].some((value) => String(value ?? '').toLowerCase().includes(term))
-      }) : allEntries
-      setMembers(memberRows); setRows(filtered)
-      setTotalRows(new Set(filtered.map((row) => String(row.member_id ?? ''))).size)
-      setLoading(false)
-      return
+    try {
+      const term = searchQuery.trim().toLowerCase()
+      if (requestedPage === 'monthly_savings' || requestedPage === 'annual_fees') {
+        const [entries, people] = await Promise.all([
+          fetchAllRows((from, to) => firebaseDb!.from(requestedPage).select('*').order('created_at', { ascending: false }).range(from, to)),
+          fetchAllRows((from, to) => firebaseDb!.from('members').select('id,member_id,full_name,share_number').order('member_number').range(from, to)),
+        ])
+        if (!isCurrentRequest()) return
+        if (entries.error || people.error) { setError('জমা বা সদস্যের সম্পূর্ণ তালিকা আনা যায়নি। রিফ্রেশ করে আবার চেষ্টা করুন।'); setRows([]); setMembers([]); setTotalRows(0); return }
+        const memberRows = (people.data ?? []) as { id: string; member_id: string; full_name: string; share_number?: string }[]
+        const memberById = new Map(memberRows.map((member) => [member.id, member]))
+        const allEntries = (entries.data ?? []) as Record<string, unknown>[]
+        const filtered = term ? allEntries.filter((row) => {
+          const member = memberById.get(String(row.member_id ?? ''))
+          return [member?.full_name, member?.member_id, ...Object.values(row)].some((value) => String(value ?? '').toLowerCase().includes(term))
+        }) : allEntries
+        setMembers(memberRows); setRows(filtered)
+        setTotalRows(new Set(filtered.map((row) => String(row.member_id ?? ''))).size)
+        return
+      }
+      let builder = firebaseDb.from(requestedPage as TableKey).select('*', { count: 'exact' })
+      const safeTerm = searchQuery.trim().replace(/[,%()*\\]/g, ' ').replace(/\s+/g, ' ')
+      const columnsToSearch = searchableColumns[requestedPage as TableKey] ?? []
+      if (safeTerm && columnsToSearch.length) builder = builder.or(columnsToSearch.map((column) => `${column}.ilike.%${safeTerm}%`).join(','))
+      const query = await builder.order('created_at', { ascending: false }).range(targetPage * 100, targetPage * 100 + 99)
+      if (!isCurrentRequest()) return
+      if (query.error) { setError('এই পাতার তথ্য আনা যায়নি। সংযোগ ঠিক করে আবার রিফ্রেশ করুন।'); setRows([]); setTotalRows(0) }
+      else { setRows((query.data ?? []) as Record<string, unknown>[]); setTotalRows(query.count ?? 0) }
+      if (['monthly_savings', 'annual_fees', 'share_registry'].includes(requestedPage)) {
+        const result = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name,share_number').order('member_number').range(from,to))
+        if (!isCurrentRequest()) return
+        if (!result.error) setMembers((result.data ?? []) as { id: string; member_id: string; full_name: string; share_number?: string }[])
+      }
+    } catch {
+      if (isCurrentRequest()) {
+        setError('তথ্য লোড করার সময় সাময়িক সমস্যা হয়েছে। আবার চেষ্টা করুন।')
+        setRows([]); setTotalRows(0)
+      }
+    } finally {
+      if (isCurrentRequest()) setLoading(false)
     }
-    let builder = firebaseDb.from(page as TableKey).select('*', { count: 'exact' })
-    const safeTerm = searchQuery.trim().replace(/[,%()*\\]/g, ' ').replace(/\s+/g, ' ')
-    const columnsToSearch = searchableColumns[page as TableKey] ?? []
-    if (safeTerm && columnsToSearch.length) builder = builder.or(columnsToSearch.map((column) => `${column}.ilike.%${safeTerm}%`).join(','))
-    const query = await builder.order('created_at', { ascending: false }).range(targetPage * 100, targetPage * 100 + 99)
-    if (query.error) { setError('এই পাতার তথ্য আনা যায়নি। সংযোগ ঠিক করে আবার রিফ্রেশ করুন।'); setRows([]); setTotalRows(0) }
-    else { setRows((query.data ?? []) as Record<string, unknown>[]); setTotalRows(query.count ?? 0) }
-    if (['monthly_savings', 'annual_fees', 'share_registry'].includes(page)) {
-      const result = await fetchAllRows((from,to) => firebaseDb!.from('members').select('id,member_id,full_name,share_number').order('member_number').range(from,to))
-      if (!result.error) setMembers((result.data ?? []) as { id: string; member_id: string; full_name: string; share_number?: string }[])
-    }
-    setLoading(false)
   }
   useEffect(() => { setRows([]); setPageIndex(0); setSearch(''); setSearchQuery(''); setMemberLedger(null) }, [page])
   useEffect(() => { const timer = window.setTimeout(() => { setSearchQuery(search); setPageIndex(0) }, 320); return () => window.clearTimeout(timer) }, [search])
