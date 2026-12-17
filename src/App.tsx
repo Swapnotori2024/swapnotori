@@ -581,7 +581,9 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
           return [member?.full_name, member?.member_id, ...Object.values(row)].some((value) => String(value ?? '').toLowerCase().includes(term))
         }) : allEntries
         setMembers(memberRows); setRows(filtered)
-        setTotalRows(new Set(filtered.map((row) => String(row.member_id ?? ''))).size)
+        // The monthly and annual views represent the current member roster.
+        // Unlinked historical records stay in storage but are not shown as extra members.
+        setTotalRows(memberRows.length)
         return
       }
       let builder = firebaseDb.from(requestedPage as TableKey).select('*', { count: 'exact' })
@@ -611,16 +613,35 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   useEffect(() => { if (pageIndex === 0 || !['monthly_savings', 'annual_fees'].includes(page)) void load(pageIndex) }, [page, pageIndex, searchQuery])
   const currentFields = fields[page as TableKey]
   const currentColumns = columns[page as TableKey] ?? []
-  const groupedRows = ['monthly_savings', 'annual_fees'].includes(page) ? Array.from(rows.reduce((groups, row) => {
-    const memberId = String(row.member_id ?? '')
-    const member = members.find((item) => item.id === memberId)
-    const group = groups.get(memberId) ?? { id: memberId, member_id: memberId, member_name: member?.full_name ?? 'সদস্যের তথ্য নেই', member_code: member?.member_id ?? '', total_amount: 0, record_count: 0, latest_date: '', records: [] as Record<string, unknown>[] }
-    group.total_amount += Number(row.amount ?? 0); group.record_count += 1
-    const date = String(row.payment_date ?? '')
-    if (date > group.latest_date) group.latest_date = date
-    group.records.push(row); groups.set(memberId, group)
-    return groups
-  }, new Map<string, { id: string; member_id: string; member_name: string; member_code: string; total_amount: number; record_count: number; latest_date: string; records: Record<string, unknown>[] }>()).values()).sort((a, b) => a.member_name.localeCompare(b.member_name, 'bn')) : []
+  const memberAccountRows = ['monthly_savings', 'annual_fees'].includes(page) ? members.flatMap((member) => {
+    const memberRecords = rows.filter((row) => String(row.member_id ?? '') === member.id)
+    const term = searchQuery.trim().toLowerCase()
+    if (term && !memberRecords.length && ![member.full_name, member.member_id].some((value) => String(value ?? '').toLowerCase().includes(term))) return []
+    const periodKeys = memberRecords.map((row) => page === 'monthly_savings'
+      ? (row.collection_year != null && row.collection_year !== '' && row.collection_month != null && row.collection_month !== '' ? `${String(row.collection_year)}-${String(row.collection_month)}` : '')
+      : String(row.financial_year ?? '')).filter(Boolean)
+    const periods = new Set(periodKeys)
+    const duplicatePeriods = periodKeys.length - periods.size
+    return {
+      id: member.id,
+      member_id: member.id,
+      member_name: member.full_name,
+      member_code: member.member_id,
+      total_amount: memberRecords.reduce((total, row) => total + Number(row.amount ?? 0), 0),
+      record_count: periods.size,
+      duplicate_period_count: duplicatePeriods,
+      latest_date: memberRecords.reduce((latest, row) => {
+        const date = String(row.payment_date ?? '')
+        return date > latest ? date : latest
+      }, ''),
+      records: memberRecords,
+    }
+  }) : []
+  const groupedRows = memberAccountRows.sort((a, b) => a.member_name.localeCompare(b.member_name, 'bn'))
+  const duplicatePeriodCount = groupedRows.reduce((total, row) => total + row.duplicate_period_count, 0)
+  const unlinkedRows = ['monthly_savings', 'annual_fees'].includes(page)
+    ? rows.filter((row) => !members.some((member) => member.id === String(row.member_id ?? '')))
+    : []
   const visibleRows = (['monthly_savings', 'annual_fees'].includes(page) ? groupedRows.slice(pageIndex * 100, pageIndex * 100 + 100) : rows) as unknown as Record<string, unknown>[]
   const displayColumns = ['monthly_savings', 'annual_fees'].includes(page)
     ? [{ key: 'member_id', label: 'সদস্য' }, { key: 'record_count', label: page === 'monthly_savings' ? 'মাসের সংখ্যা' : 'অর্থবছরের সংখ্যা' }, { key: 'total_amount', label: 'মোট জমা', money: true }, { key: 'latest_date', label: 'সর্বশেষ জমার তারিখ' }]
@@ -809,7 +830,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
   if (page === 'constitution') return <ConstitutionPage />
   if (page === 'settings') return <SettingsModule userId={userId} email={email} />
   if (!tablePages.includes(page as TableKey)) return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · ব্যবস্থাপনা</div><h1>{label}</h1><p>এই মডিউলটি প্রস্তুত করা বাকি।</p></div></div><section className="panel module-panel"><div className="module-empty"><div className="chart-mark"><LayoutDashboard size={23} /></div><h2>এই অংশটি এখনো প্রস্তুত নয়</h2><p>এখানে কোনো নমুনা হিসাব দেখানো হচ্ছে না। বাস্তব ডেটা ও নিরাপদ কার্যপ্রবাহ যুক্ত না হওয়া পর্যন্ত এই মডিউলটি বন্ধ আছে।</p></div></section></>
-  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · ব্যবস্থাপনা</div><h1>{label}</h1><p>{page === 'payment_accounts' ? 'সদস্যদের জন্য প্রতিষ্ঠানের জমা গ্রহণের ব্যাংক ও মোবাইল অ্যাকাউন্ট · শুধু তথ্য, কোনো payment gateway নয়' : ['monthly_savings', 'annual_fees'].includes(page) ? `সদস্যভিত্তিক তালিকা · ${new Intl.NumberFormat('bn-BD').format(totalRows)} জন সদস্য · নাম চাপলে বিস্তারিত` : `ডেটাবেসে থাকা সব রেকর্ড · মোট ${new Intl.NumberFormat('bn-BD').format(totalRows)}টি`}</p></div>{currentFields && role === 'super_admin' && <button className="primary-button" onClick={() => { setEditing(null); setFormOpen(true) }}><Plus size={17} /> {page === 'payment_accounts' ? 'অ্যাকাউন্ট যোগ করুন' : 'নতুন যোগ করুন'}</button>}</div>
+  return <><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · ব্যবস্থাপনা</div><h1>{label}</h1><p>{page === 'payment_accounts' ? 'সদস্যদের জন্য প্রতিষ্ঠানের জমা গ্রহণের ব্যাংক ও মোবাইল অ্যাকাউন্ট · শুধু তথ্য, কোনো payment gateway নয়' : ['monthly_savings', 'annual_fees'].includes(page) ? `সদস্যভিত্তিক তালিকা · ${new Intl.NumberFormat('bn-BD').format(groupedRows.length)} জন সদস্য · নাম চাপলে বিস্তারিত` : `ডেটাবেসে থাকা সব রেকর্ড · মোট ${new Intl.NumberFormat('bn-BD').format(totalRows)}টি`}</p></div>{currentFields && role === 'super_admin' && <button className="primary-button" onClick={() => { setEditing(null); setFormOpen(true) }}><Plus size={17} /> {page === 'payment_accounts' ? 'অ্যাকাউন্ট যোগ করুন' : 'নতুন যোগ করুন'}</button>}</div>
     {page === 'payment_accounts' && <div className="member-help"><Landmark size={18} /><span><b>শুধু তথ্য প্রদর্শন:</b> সদস্যরা এই account details দেখে বাইরে থেকে payment করবেন। অ্যাপ টাকা নেবে না বা payment যাচাই করবে না।</span></div>}
     {error && <div className="notice error-notice">{error}</div>}
     {page === 'payment_accounts' && copyFeedback && <div className="notice success-notice">{copyFeedback}</div>}
@@ -834,6 +855,8 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
     <section className="panel records-panel">
       <div className="records-toolbar"><b>{label} তালিকা</b><input aria-label="সব রেকর্ডে খুঁজুন" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="নাম বা রেকর্ড খুঁজুন…" />{page === 'monthly_savings' && role === 'super_admin' && <label className="secondary-button" style={{ display: 'inline-flex', alignItems: 'center', cursor: saving ? 'wait' : 'pointer' }}>শিট আমদানি<input type="file" accept="application/json,.json" disabled={saving} hidden onChange={(event) => { void importMonthlySheet(event.target.files?.[0]); event.currentTarget.value = '' }} /></label>}<button className="secondary-button" disabled={saving} onClick={() => void load()}>রিফ্রেশ</button></div>
       {importFeedback && <div className="notice success-notice">{importFeedback}</div>}{error && <div className="notice error-notice">{error}</div>}
+      {unlinkedRows.length > 0 && role === 'super_admin' && <div className="notice error-notice">{new Intl.NumberFormat('bn-BD').format(unlinkedRows.length)}টি জমার রেকর্ড বর্তমান {new Intl.NumberFormat('bn-BD').format(members.length)} জন সদস্যের কারও সাথে মেলেনি, তাই সদস্য তালিকায় দেখানো হয়নি। রেকর্ডগুলো মুছে ফেলা হয়নি।</div>}
+      {duplicatePeriodCount > 0 && role === 'super_admin' && <div className="notice error-notice">{new Intl.NumberFormat('bn-BD').format(duplicatePeriodCount)}টি মাস/অর্থবছরে একাধিক জমার রেকর্ড আছে। বিস্তারিত খুলে রসিদ ও পরিমাণ মিলিয়ে দেখুন; মোট টাকায় সব রেকর্ড ধরা হয়েছে।</div>}
       <div className="table-scroll"><table><thead><tr>{displayColumns.map((col) => <th key={col.key}>{col.label}</th>)}{role === 'super_admin' && <th>ব্যবস্থা</th>}</tr></thead>
         <tbody>{visibleRows.map((row, index) => {
           const member = members.find((m) => m.id === row.member_id)
@@ -852,7 +875,7 @@ function ModulePage({ page, label, role, userId, email }: { page: string; label:
           </tr>
         })}</tbody>
       </table>{loading ? <div className="table-empty">তথ্য আসছে…</div> : !visibleRows.length && <div className="table-empty">{search ? 'এই খোঁজে কোনো রেকর্ড নেই।' : page === 'payment_accounts' ? 'এখনো কোনো পেমেন্ট অ্যাকাউন্ট যোগ করা হয়নি।' : 'এখনো কোনো তথ্য নেই। বাস্তব তথ্য যোগ হলে এখানে দেখা যাবে।'}</div>}</div>
-      <div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil(totalRows / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= totalRows || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div>
+      <div className="pagination"><span>পাতা {new Intl.NumberFormat('bn-BD').format(pageIndex + 1)} / {new Intl.NumberFormat('bn-BD').format(Math.max(1, Math.ceil((['monthly_savings', 'annual_fees'].includes(page) ? groupedRows.length : totalRows) / 100)))}</span><div><button className="secondary-button" disabled={pageIndex === 0 || loading} onClick={() => setPageIndex((n) => n - 1)}>আগের পাতা</button><button className="secondary-button" disabled={(pageIndex + 1) * 100 >= (['monthly_savings', 'annual_fees'].includes(page) ? groupedRows.length : totalRows) || loading} onClick={() => setPageIndex((n) => n + 1)}>পরের পাতা</button></div></div>
     </section>
     {memberLedger && !formOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setMemberLedger(null) }}><section className="entry-modal member-ledger-modal"><div className="modal-heading"><div><b>{memberLedger.member.full_name} · {page === 'monthly_savings' ? 'মাসিক জমার বিস্তারিত' : 'বার্ষিক জমার বিস্তারিত'}</b><span>সদস্য নম্বর {memberLedger.member.member_id} · মোট জমা {fmt(memberLedger.rows.reduce((sum, row) => sum + Number(row.amount ?? 0), 0))}</span></div><button className="close-modal" onClick={() => setMemberLedger(null)} aria-label="বন্ধ"><X size={18} /></button></div><div className="table-scroll"><table><thead><tr>{page === 'monthly_savings' ? <><th>মাস</th><th>অর্থবছর</th></> : <th>অর্থবছর</th>}<th>পরিমাণ</th><th>তারিখ</th><th>রসিদ</th><th>ব্যবস্থা</th></tr></thead><tbody>{memberLedger.rows.slice().sort((a, b) => {
       if (page !== 'monthly_savings') return String(b.financial_year ?? '').localeCompare(String(a.financial_year ?? ''), undefined, { numeric: true })
