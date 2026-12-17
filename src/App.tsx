@@ -255,7 +255,7 @@ export default function App() {
       const fiscalYear = currentFiscalStartYear
       const points = fiscalMonths.map((month) => {
         const calendarYear = month < 6 ? fiscalYear + 1 : fiscalYear
-        return { month, name: monthName(month), savings: (savings.data ?? []).filter((r) => Number(r.collection_year) === calendarYear && Number(r.collection_month) === month).reduce((a, r) => a + Number(r.amount), 0), fees: (fees.data ?? []).filter((r) => Number(r.payment_date.slice(0, 4)) === calendarYear && Number(r.payment_date.slice(5, 7)) === month).reduce((a, r) => a + Number(r.amount), 0) }
+        return { month, name: monthName(month), savings: (savings.data ?? []).filter((r) => Number(r.collection_year) === calendarYear && Number(r.collection_month) === month).reduce((a, r) => a + Number(r.amount), 0), fees: (fees.data ?? []).filter((r) => typeof r.payment_date === 'string' && Number(r.payment_date.slice(0, 4)) === calendarYear && Number(r.payment_date.slice(5, 7)) === month).reduce((a, r) => a + Number(r.amount), 0) }
       })
       const income = tx.data?.filter((row) => row.transaction_type === 'income').reduce((a, row) => a + Number(row.amount), 0) ?? 0
       const expense = tx.data?.filter((row) => row.transaction_type === 'expense').reduce((a, row) => a + Number(row.amount), 0) ?? 0
