@@ -307,7 +307,7 @@ export default function App() {
     const { error: resetError } = await firebaseDb.auth.resetPasswordForEmail(normalizedEmail, { redirectTo: authRedirectUrl })
     const resetCode = (resetError as { code?: string } | null)?.code
     if (resetError) setError(resetCode === 'auth/too-many-requests' ? 'বারবার চেষ্টা হয়েছে। কিছুক্ষণ অপেক্ষা করে আবার password reset link নিন।' : resetCode === 'auth/unauthorized-continue-uri' ? 'Firebase-এ অ্যাপের ডোমেইন অনুমোদিত নেই। swapnotori-app.web.app ডোমেইনটি Firebase Authentication settings-এ যোগ করতে হবে।' : resetCode === 'auth/operation-not-allowed' ? 'Firebase Authentication-এ Email/Password sign-in চালু নেই।' : 'পাসওয়ার্ড reset link পাঠানো যায়নি। ইন্টারনেট ও Gmail ঠিকানা দেখে আবার চেষ্টা করুন।')
-    else setNotice('যদি এই অনুমোদিত Gmail-এর account থাকে, password সেট করার লিংক ইমেইলে পাঠানো হয়েছে।')
+    else setNotice('এই Gmail-এর account থাকলে reset link পাঠানো হয়েছে। Gmail Inbox ও Spam/Junk দেখুন; link খুলে নতুন password দিন, তারপর নতুন password দিয়ে লগইন করুন।')
     setBusy(false)
   }
 
