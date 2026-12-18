@@ -148,6 +148,11 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [passwordRecovery, setPasswordRecovery] = useState(false)
+  const [passwordResetCode, setPasswordResetCode] = useState<string | null>(() => {
+    const query = new URLSearchParams(window.location.search)
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''))
+    return (query.get('mode') === 'resetPassword' ? query : hash).get('oobCode')
+  })
   const [installPrompt, setInstallPrompt] = useState<Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> } | null>(null)
   const [installed, setInstalled] = useState(false)
 
@@ -166,10 +171,20 @@ export default function App() {
         }
       }
       setSession(next)
-      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true)
     })
     return () => data.subscription.unsubscribe()
   }, [])
+
+  useEffect(() => {
+    if (!passwordResetCode || !firebaseDb) return
+    let alive = true
+    void firebaseDb.auth.verifyPasswordResetCode(passwordResetCode).then(({ error }) => {
+      if (!alive) return
+      if (error) setError('এই reset link-এর মেয়াদ শেষ হয়েছে বা এটি আগে ব্যবহার করা হয়েছে। নতুন reset link নিন।')
+      else { setError(''); setPasswordRecovery(true) }
+    })
+    return () => { alive = false }
+  }, [passwordResetCode])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ''))
@@ -299,21 +314,23 @@ export default function App() {
     if (normalizedEmail !== SUPER_ADMIN_EMAIL && !normalizedEmail.endsWith('@gmail.com')) { setError('সদস্যরা অনুমোদিত Gmail ব্যবহার করবেন।'); return }
     setBusy(true); setError(''); setNotice('')
     const { error: resetError } = await firebaseDb.auth.resetPasswordForEmail(normalizedEmail, { redirectTo: authRedirectUrl })
-    if (resetError) setError('পাসওয়ার্ড সেট করার লিংক পাঠানো যায়নি। Gmail ঠিকানা যাচাই করে আবার চেষ্টা করুন।')
+    const resetCode = (resetError as { code?: string } | null)?.code
+    if (resetError) setError(resetCode === 'auth/too-many-requests' ? 'বারবার চেষ্টা হয়েছে। কিছুক্ষণ অপেক্ষা করে আবার password reset link নিন।' : resetCode === 'auth/unauthorized-continue-uri' ? 'Firebase-এ অ্যাপের ডোমেইন অনুমোদিত নেই। swapnotori-app.web.app ডোমেইনটি Firebase Authentication settings-এ যোগ করতে হবে।' : resetCode === 'auth/operation-not-allowed' ? 'Firebase Authentication-এ Email/Password sign-in চালু নেই।' : 'পাসওয়ার্ড reset link পাঠানো যায়নি। ইন্টারনেট ও Gmail ঠিকানা দেখে আবার চেষ্টা করুন।')
     else setNotice('যদি এই অনুমোদিত Gmail-এর account থাকে, password সেট করার লিংক ইমেইলে পাঠানো হয়েছে।')
     setBusy(false)
   }
 
   const saveRecoveredPassword = async (newPassword: string) => {
-    if (!firebaseDb) return false
-    const { error: updateError } = await firebaseDb.auth.updateUser({ password: newPassword })
-    if (updateError) { setError('নতুন password সেট হয়নি। লিংকটি মেয়াদোত্তীর্ণ হলে নতুন reset link নিন।'); return false }
-    setPasswordRecovery(false); setError(''); setNotice('সুপার অ্যাডমিনের নতুন password সেট হয়েছে। এখন এই Gmail ও password দিয়ে প্রবেশ করুন।')
+    if (!firebaseDb || !passwordResetCode) return false
+    const { error: updateError } = await firebaseDb.auth.confirmPasswordReset(passwordResetCode, newPassword)
+    if (updateError) { setError('নতুন password সেট হয়নি। reset link মেয়াদোত্তীর্ণ হলে নতুন link নিন; password অন্তত ৮ অক্ষর দিন।'); return false }
+    setPasswordRecovery(false); setPasswordResetCode(null); setError(''); setNotice('নতুন password সেট হয়েছে। এখন Gmail ও নতুন password দিয়ে প্রবেশ করুন。')
+    window.history.replaceState(null, document.title, `${window.location.pathname}${window.location.hash.startsWith('#') && !new URLSearchParams(window.location.hash.slice(1)).has('oobCode') ? window.location.hash : ''}`)
     return true
   }
 
   if (!firebaseConfigured) return <SetupNotice />
-  if (passwordRecovery && session) return <PasswordRecovery onSave={saveRecoveredPassword} error={error} busy={busy} />
+  if (passwordRecovery) return <PasswordRecovery onSave={saveRecoveredPassword} error={error} busy={busy} />
   if (!session) return <Login email={email} memberEmail={memberEmail} password={password} busy={busy} error={error} notice={notice} onMemberEmail={setMemberEmail} onMemberLogin={() => void memberAccount('login')} onMemberSignup={() => void memberAccount('signup')} onEmail={setEmail} onPassword={setPassword} onSubmit={signIn} onCreateAdminAccount={() => void createAdminAccount()} onForgotPassword={() => void sendPasswordReset()} onMemberForgotPassword={() => void sendPasswordReset(memberEmail)} onClearMessages={() => { setError(""); setNotice("") }} logo={logoUrl} installPrompt={installPrompt ? installApp : undefined} installed={installed} />
   if (!role) return <div className="center-message"><img src={logoUrl} alt="স্বপ্নতরী" /><p>{error || 'আপনার অ্যাকাউন্ট যাচাই হচ্ছে…'}</p><button className="text-button" onClick={() => void firebaseDb?.auth.signOut()}>লগআউট</button></div>
 
@@ -994,6 +1011,7 @@ function SettingsModule({ userId, email }: { userId: string; email: string }) {
   const [error, setError] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
   const [counts, setCounts] = useState<{ members: number; active: number; linked: number; savings: number; fees: number; shares: number; transactions: number; loans: number } | null>(null)
   useEffect(() => {
     let alive = true
@@ -1035,19 +1053,21 @@ function SettingsModule({ userId, email }: { userId: string; email: string }) {
   const changePassword = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!firebaseDb) return
+    if (!currentPassword) { setError('বর্তমান password লিখুন, তারপর নতুন password বদলান।'); return }
     if (newPassword.length < 8) { setError('নতুন পাসওয়ার্ড অন্তত ৮ অক্ষরের হতে হবে।'); return }
     if (newPassword !== confirmPassword) { setError('দুটি পাসওয়ার্ড মিলছে না।'); return }
     setSaving(true); setMessage(''); setError('')
-    const result = await firebaseDb.auth.updateUser({ password: newPassword })
-    if (result.error) setError('পাসওয়ার্ড বদলানো যায়নি। আবার চেষ্টা করুন।')
-    else { setMessage('অ্যাকাউন্টের পাসওয়ার্ড বদলানো হয়েছে।'); setNewPassword(''); setConfirmPassword('') }
+    const result = await firebaseDb.auth.updateUser({ password: newPassword, currentPassword })
+    const code = (result.error as { code?: string } | null)?.code
+    if (result.error) setError(code === 'auth/wrong-password' || code === 'auth/invalid-credential' ? 'বর্তমান password সঠিক নয়।' : 'পাসওয়ার্ড বদলানো যায়নি। নতুন reset link নিন, অথবা কিছুক্ষণ পরে আবার চেষ্টা করুন।')
+    else { setMessage('অ্যাকাউন্টের পাসওয়ার্ড বদলানো হয়েছে।'); setCurrentPassword(''); setNewPassword(''); setConfirmPassword('') }
     setSaving(false)
   }
   const number = (value: number) => new Intl.NumberFormat('bn-BD').format(value)
   return <div className="settings-page"><div className="welcome-row"><div><div className="eyebrow">স্বপ্নতরী · প্রশাসন</div><h1>সেটিংস</h1><p>প্রতিষ্ঠানের পরিচিতি, অ্যাকাউন্ট নিরাপত্তা ও ডেটাবেসের অবস্থা</p></div><button className="secondary-button" onClick={() => window.location.reload()}>রিফ্রেশ</button></div>
     {error && <div className="notice error-notice">{error}</div>}{message && <div className="notice success-notice">{message}</div>}
     <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-brand-icon"><BookOpen size={20} /></div><div><h2>প্রতিষ্ঠানের পরিচিতি</h2><p>এই তথ্য Firebase-এ সংরক্ষিত থাকবে</p></div></div><form className="settings-form" onSubmit={saveProfile}><label>প্রতিষ্ঠানের নাম<input required value={profile.name} onChange={(e) => setProfile({ ...profile, name: e.target.value })} /></label><label>মূলমন্ত্র / পরিচিতি<input value={profile.motto} onChange={(e) => setProfile({ ...profile, motto: e.target.value })} /></label><label>প্রাতিষ্ঠানিক ইমেইল<input type="email" value={profile.email} onChange={(e) => setProfile({ ...profile, email: e.target.value })} placeholder="প্রতিষ্ঠানের যোগাযোগ ইমেইল" /></label><label>যোগাযোগ নম্বর<input type="tel" value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></label><label>হোয়াটসঅ্যাপ নম্বর<input type="tel" value={profile.whatsapp} onChange={(e) => setProfile({ ...profile, whatsapp: e.target.value })} /></label><label className="settings-wide">প্রতিষ্ঠানের ঠিকানা<textarea rows={2} value={profile.address} onChange={(e) => setProfile({ ...profile, address: e.target.value })} /></label><div className="settings-actions"><span>{loading ? 'লোড হচ্ছে…' : 'পরিবর্তনগুলো সংরক্ষণ করুন'}</span><button className="primary-button" disabled={saving || loading}>{saving ? 'সংরক্ষণ হচ্ছে…' : 'পরিচিতি সংরক্ষণ'}</button></div></form></section>
-    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-security-icon"><ShieldCheck size={20} /></div><div><h2>অ্যাকাউন্ট নিরাপত্তা</h2><p>সুপার অ্যাডমিন লগইন সুরক্ষিত রাখুন</p></div></div><div className="settings-account"><span>বর্তমান লগইন ইমেইল</span><strong>{email}</strong></div><form className="settings-form settings-password-form" onSubmit={changePassword}><label>নতুন পাসওয়ার্ড<input type="password" required minLength={8} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="অন্তত ৮ অক্ষর" /></label><label>পাসওয়ার্ড আবার লিখুন<input type="password" required minLength={8} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="একই পাসওয়ার্ড লিখুন" /></label><div className="settings-actions settings-wide"><span>পাসওয়ার্ড শুধু আপনার Firebase অ্যাকাউন্টে বদলাবে</span><button className="secondary-button" disabled={saving}>{saving ? 'অপেক্ষা করুন…' : 'পাসওয়ার্ড পরিবর্তন'}</button></div></form></section>
+    <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-security-icon"><ShieldCheck size={20} /></div><div><h2>অ্যাকাউন্ট নিরাপত্তা</h2><p>সুপার অ্যাডমিন লগইন সুরক্ষিত রাখুন</p></div></div><div className="settings-account"><span>বর্তমান লগইন ইমেইল</span><strong>{email}</strong></div><form className="settings-form settings-password-form" onSubmit={changePassword}><label>বর্তমান পাসওয়ার্ড<input type="password" required autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></label><label>নতুন পাসওয়ার্ড<input type="password" required minLength={8} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="অন্তত ৮ অক্ষর" /></label><label>পাসওয়ার্ড আবার লিখুন<input type="password" required minLength={8} autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="একই পাসওয়ার্ড লিখুন" /></label><div className="settings-actions settings-wide"><span>পাসওয়ার্ড শুধু আপনার Firebase অ্যাকাউন্টে বদলাবে</span><button className="secondary-button" disabled={saving}>{saving ? 'অপেক্ষা করুন…' : 'পাসওয়ার্ড পরিবর্তন'}</button></div></form></section>
     <section className="settings-card"><div className="settings-card-head"><div className="settings-icon settings-data-icon"><LayoutDashboard size={20} /></div><div><h2>ডেটাবেস ও কার্যক্রম</h2><p>Firebase-এ সংরক্ষিত বাস্তব রেকর্ডের মোট সংখ্যা</p></div></div><div className="settings-stat-grid">{[{label:'মোট সদস্য',value:counts?.members},{label:'সক্রিয় সদস্য',value:counts?.active},{label:'লগইন যুক্ত সদস্য',value:counts?.linked},{label:'মাসিক সঞ্চয়',value:counts?.savings},{label:'বার্ষিক ফি',value:counts?.fees},{label:'শেয়ার রেকর্ড',value:counts?.shares},{label:'আয়–ব্যয় লেনদেন',value:counts?.transactions},{label:'কর্জে হাসানা রেকর্ড',value:counts?.loans}].map((item) => <article key={item.label}><span>{item.label}</span><strong>{loading || item.value === undefined ? '…' : number(item.value)}</strong></article>)}</div><div className="settings-info-strip"><ShieldCheck size={17} /><span>সময় অঞ্চল: বাংলাদেশ (ঢাকা) · মুদ্রা: বাংলাদেশি টাকা (৳) · সদস্যের আর্থিক তথ্য ডেটাবেস নীতির মাধ্যমে সুরক্ষিত</span></div></section>
   </div>
 }

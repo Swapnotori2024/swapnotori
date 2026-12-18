@@ -5,6 +5,10 @@ import {
   onAuthStateChanged,
   reload,
   sendPasswordResetEmail,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
+  reauthenticateWithCredential,
+  EmailAuthProvider,
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
@@ -542,7 +546,16 @@ const authApi = {
   },
   async signInWithOtp(_input?: unknown) { return { error: { message: 'সদস্যরা আগে অনুমোদিত Gmail ও password দিয়ে account খুলে email verify করে প্রবেশ করবেন।' } } },
   async resetPasswordForEmail(email: string, options?: { redirectTo?: string }) { try { const actionCodeSettings = options?.redirectTo ? { url: options.redirectTo } : undefined; await sendPasswordResetEmail(auth!, email.trim().toLowerCase(), actionCodeSettings); return { error: null } } catch (error) { return { error } } },
-  async updateUser({ password }: { password: string }) { try { await updatePassword(auth!.currentUser!, password); return { error: null } } catch (error) { return { error } } },
+  async verifyPasswordResetCode(code: string) { try { return { email: await verifyPasswordResetCode(auth!, code), error: null } } catch (error) { return { email: null, error } } },
+  async confirmPasswordReset(code: string, password: string) { try { await confirmPasswordReset(auth!, code, password); return { error: null } } catch (error) { return { error } } },
+  async updateUser({ password, currentPassword }: { password: string; currentPassword?: string }) {
+    try {
+      const user = auth!.currentUser!
+      if (currentPassword && user.email) await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, currentPassword))
+      await updatePassword(user, password)
+      return { error: null }
+    } catch (error) { return { error } }
+  },
   async getUser() { const user = auth?.currentUser; return { data: { user: user ? { id: user.uid, email: user.email } : null }, error: null } },
 }
 
